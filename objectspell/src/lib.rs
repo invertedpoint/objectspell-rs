@@ -33,6 +33,8 @@
 //!         self.asked("ready?".to_string()).await;
 //!     }
 //!
+//!     async fn disconnecting(&self) {}
+//!
 //!     async fn disconnected(&self) {}
 //! }
 //!
@@ -90,6 +92,8 @@ pub mod receiver;
 pub mod signal;
 /// A component's queue, listener, and dispatch.
 pub mod state;
+/// What a topology is doing, and when it has fallen silent.
+pub mod topology;
 /// Checking a topology before it starts.
 pub mod wiring;
 
@@ -102,6 +106,7 @@ pub use listener::ListenerHandle;
 pub use receiver::SignalDispatcher;
 pub use signal::Signal;
 pub use state::StateCore;
+pub use topology::Topology;
 pub use wiring::WiringError;
 
 pub use connector::Connector;

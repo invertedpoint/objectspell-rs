@@ -44,6 +44,8 @@ mod x {
             self.something_happened("OK Computer".to_string()).await;
         }
 
+        async fn disconnecting(&self) {}
+
         async fn disconnected(&self) {}
     }
 }

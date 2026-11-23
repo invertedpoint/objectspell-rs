@@ -3,6 +3,8 @@
 //! Components are declared at module scope, not inside test functions: the `receiver` macro
 //! expands to an `inventory` submission, which needs item position.
 
+use objectspell::Topology;
+
 #[objectspell::emitter]
 pub trait Pinger {
     async fn ping(value: String);
@@ -38,7 +40,7 @@ async fn a_component_that_listens_to_nothing_gets_no_listener() {
     let pinger = Pinger::default().into_state();
 
     assert!(pinger.channels().await.is_empty());
-    assert!(pinger.start_listener().await.is_none());
+    assert!(pinger.start_listener(&Topology::new()).await.is_none());
 }
 
 #[tokio::test]

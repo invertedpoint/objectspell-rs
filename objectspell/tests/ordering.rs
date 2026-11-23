@@ -49,6 +49,8 @@ impl Connector for Producer {
         self.done().await;
     }
 
+    async fn disconnecting(&self) {}
+
     async fn disconnected(&self) {}
 }
 

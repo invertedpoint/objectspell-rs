@@ -15,7 +15,8 @@ repository.workspace = true
 # Pinned exactly: the macros generate code against this crate's internals, so the two must
 # always be published and resolved together.
 objectspell-macros = { path = "../objectspell-macros", version = "=0.1.0" }
-tokio = { version = "1", features = ["rt", "sync"] }
+# 1.38: `UnboundedReceiver::is_empty` arrived in 1.37 but was wrong at block boundaries until 1.38.
+tokio = { version = "1.38", features = ["rt", "sync"] }
 async-trait = "0.1"
 inventory = "0.3.22"
 serde = { version = "1", optional = true }
