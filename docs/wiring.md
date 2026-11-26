@@ -84,8 +84,8 @@ Error: Y.X does not handle every signal on channel 'X': missing something_happen
 Add the missing method. Note that a misspelled handler produces this same error rather than a
 separate one: the typo does not only add an unknown name, it removes a required one.
 
-A hand-written `Connector` receiver needs both `connected` and `disconnected`, even though the
-built-in one would have covered the gap.
+A hand-written `Connector` receiver needs all three of `connected`, `disconnecting` and
+`disconnected`, even though the built-in one would have covered the gap.
 
 **Two components with the same name:**
 

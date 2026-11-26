@@ -19,4 +19,5 @@ and the receivers that listen to it. No component refers to another's types — 
 knows the full list.
 
 Both exit on their own. Neither calls `std::process::exit`: the last thing that happens is a
-`disconnect()`, which stops every listener and lets `connect()` return.
+`disconnect()`, which announces the shutdown with `disconnecting`. Once the topology is silent,
+`connect()` emits `disconnected`, the last signal, and returns.

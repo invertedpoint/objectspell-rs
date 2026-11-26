@@ -13,9 +13,10 @@ Connector::new().connect((X::default(), Y::default())).await?;
    linked or started. See [Wiring](wiring.md).
 2. **Collects each component's sender** and the channels it listens to.
 3. **Links senders to emitters** by name.
-4. **Starts a listener** for every component that listens to something. A component with no
+4. **Queues `connected`** for every listening component. It goes out before any listener starts,
+   so it is the first signal in every queue.
+5. **Starts a listener** for every component that listens to something. A component with no
    receivers gets none — it has nothing to do and nothing to stop.
-5. **Emits `connected`.**
 
 `connect()` does not return until the topology shuts down. It is normally the whole program.
 
@@ -31,16 +32,18 @@ impl Connector for X {
         self.action().await;
     }
 
+    async fn disconnecting(&self) {}
+
     async fn disconnected(&self) {}
 }
 ```
 
-Both methods are required, because the Connector declares both signals — `disconnected` may do
-nothing.
+All three methods are required, because the Connector declares three signals — `disconnecting`
+and `disconnected` may do nothing.
 
-Every component that listens to anything is given a built-in `Connector` receiver, so it is
-stopped by `disconnected` whether or not you wrote a handler for it. Writing your own does not
-displace the built-in: both run, yours first.
+Every component that listens to anything is given a built-in `Connector` receiver, so it ends at
+`disconnected` whether or not you wrote a handler for it. Writing your own does not displace the
+built-in: both run, yours first.
 
 ## Stopping
 
@@ -56,11 +59,45 @@ impl Y for Connector {
 }
 ```
 
-`disconnect()` emits `disconnected`. Every listening component handles it, so that one signal
-stops all of them. `connect()` then waits for every listener to finish and returns `Ok(())`.
+Shutdown has two signals, and a wait between them:
+
+1. **`disconnecting`.** `disconnect()` emits it, once: a second call, from anywhere, does
+   nothing. It stops nothing. Every component is still connected, keeps handling what is queued
+   and what arrives, and hears what the others emit.
+2. **Silence.** `connect()` waits until the topology is silent: no signal is queued anywhere and
+   no handler is running.
+3. **`disconnected`.** `connect()` emits it, and it is the last signal. Nothing else is handled
+   anywhere after it. Every listening component handles it and ends, and `connect()` returns
+   `Ok(())` once every `disconnected` handler has returned.
+
+A topology is either active, with a signal queued or a handler running, or silent, waiting for
+something outside it. Work in progress is never cut off: it is finished first.
 
 There is no timeout and no forced stop. If nothing ever calls `disconnect()`, the program runs
-forever — the normal case for a long-running service.
+forever, which is the normal case for a long-running service. A topology that never falls silent
+after `disconnect()` never ends either.
+
+### Rules for components
+
+In one line: while disconnecting you are still connected, so the others hear you. Once
+disconnected, nobody does.
+
+- **On `disconnecting`, stop whatever brings in work from outside:** servers, timers, peers,
+  spawned tasks. Wait for it there if you need to, because the topology is not silent while a
+  handler runs. Do not wait there for work that needs the component's own handlers, which would
+  wait on each other.
+- **Signals keep arriving after `disconnecting`.** Handle them and emit as usual.
+- **On `disconnected`, finish what carries work out of the topology:** flush, write trailers, let
+  sessions send what is queued. `connect()` waits for these handlers, so this is the place for
+  cleanup that needs `.await`. A release that needs none can stay in `Drop`.
+- **What a `disconnected` handler emits is not delivered.** Nobody is listening any more, so each
+  such emit prints one line on stderr, for example `Y.completed was emitted after disconnected
+  and was not delivered`. A timer or task that was not stopped on `disconnecting` is out of
+  contract: its emit after that can be refused with such a line or, if it overlaps
+  `disconnected`, reach some receivers and not others, with no line.
+- **Spawned tasks are not counted.** Silence is about queues and handlers, and a task a handler
+  spawned is neither. `connect()` does not wait for it, and what it emits after `disconnected` is
+  not delivered. Stop it on `disconnecting`.
 
 ## Message order
 
@@ -71,9 +108,15 @@ the same component never overlap, so its fields need no lock — and a handler m
 Across components there is no global order. If `X` signals `Y` and `Z`, both receive it, but
 which finishes first is undefined.
 
-Because ordering is per queue, work already queued is handled before a shutdown signal queued
-after it. The stop flag is read *between* signals, never during one, so a handler that is already
-running always finishes. Components complete their pending work as the topology winds down.
+Because ordering is per queue, work already queued is handled before a signal queued after it.
+`connected` is queued before any listener starts, so it comes first everywhere. `disconnected`
+comes last: it is emitted only once the topology is silent, and from then on emits are refused, so
+nothing is queued behind it, and it is handled after everything that came before. The stop flag is read *between* signals, never
+during one, so a handler that is already running always finishes.
+
+What a handler emits while the topology winds down is handled like any other signal, up to
+`disconnected`. Nothing a handler emits before then is dropped, except what goes to a component
+that has died.
 
 ## Errors
 
@@ -83,8 +126,10 @@ Two kinds, and they behave very differently.
 are recoverable in the sense that nothing has happened yet.
 
 **A panic inside a handler** ends that component's listener. The panic is reported on stderr, but
-`connect()` does not currently surface it: the remaining components keep running, and if the one
-that died was the one that would have called `disconnect()`, the topology never shuts down.
+`connect()` does not currently surface it. The remaining components keep running, and a dead
+component does not keep them from shutting down: what was queued for it counts as handled, so the
+topology can still fall silent. The one exception is the component that would have called
+`disconnect()`. If that is the one that died, nothing ends the topology.
 
 So handle expected failures inside your handlers. There is no retry and no dead-letter queue, and
 a panicking handler is closer to a silent partial outage than to a crash.

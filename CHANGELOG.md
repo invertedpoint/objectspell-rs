@@ -10,6 +10,13 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **The `serde` feature.** Every emitter also registers an encoder that turns one of its signals
   into a serialisable tuple of arguments (`objectspell::encoding`). Off by default. A signal
   with a parameter that is not `serde::Serialize` gets no encoder, and `serializable` says so.
+- **`disconnecting`.** A third Connector signal, emitted by `disconnect()`. It stops nothing:
+  every component stays connected and keeps handling signals. Use it to stop whatever brings work
+  in from outside.
+- **`Topology`.** What a topology is doing, and when it has fallen silent. `AnyState` and
+  `StateCore` take it where they once took nothing.
+- **A line on stderr for each signal emitted after `disconnected`**, naming the signal. Such a
+  signal is not delivered.
 - **`ListenerHandle`.** A started listener, on Tokio natively or on the browser's event loop on
   `wasm32`. `finished()` resolves once it has ended, however it ended.
 
@@ -19,6 +26,24 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   rather than Tokio. `AnyState::start_listener` and `StateCore::spawn_listener` now return
   `Option<ListenerHandle>` instead of `Option<JoinHandle<()>>`; code that implements `AnyState` or
   calls `spawn_listener` by hand must follow. Components written with the macros are unaffected.
+- **Shutdown waits for silence.** `disconnect()` emits `disconnecting`. `connect()` emits
+  `disconnected`, still the last signal, once nothing is queued and no handler is running, and
+  returns once every `disconnected` handler has. There is no time limit.
+- **Signatures.** `AnyState::start_listener` and `AnyState::connect_receiver` take a `&Topology`,
+  and so do `EmitterCore::connect` and `StateCore::spawn_listener`. Code that implements
+  `AnyState` or calls these by hand must follow.
+- **A hand-written Connector receiver needs `disconnecting`**, next to `connected` and
+  `disconnected`. It may do nothing.
+- **The Connector's senders are crate-private.** Only `connect()` and `disconnect()` emit its
+  signals.
+- **tokio 1.38** is the minimum, up from 1.
+
+### Fixed
+
+- **The race in #2**, where a shutdown could split one broadcast so that some receivers heard it
+  and others did not, and the same race at start-up.
+- **Signals emitted while the topology winds down are no longer lost.** What handlers emit
+  between `disconnect()` and `disconnected` is handled.
 
 ## 0.1.0 - 2026-09-15
 

@@ -54,6 +54,18 @@ memory rather than slowing down.
 This is a wiring library, not a message broker. If you need delivery guarantees, durability, or
 multiple machines, use a broker and let ObjectSpell organise the components around it.
 
+## Shutdown waits for silence
+
+After `disconnect()`, `connect()` returns only once nothing is queued and no handler is running.
+There is no time limit, so a topology that never falls silent never ends: a handler that waits
+forever holds the program open, and so do components that keep signalling each other. A timer or
+task that was not stopped on `disconnecting` usually does not: `connect()` returns at the first
+silence, and what it emits after that is not delivered.
+
+Only queues and handlers are counted. A task a handler spawns is not, so `connect()` does not wait
+for it, and what it emits after `disconnected` is not delivered. See
+[Lifecycle](lifecycle.md#stopping).
+
 ## Signals are one-way
 
 A signal has no return value and no reply. To send something back, declare a signal in the other
