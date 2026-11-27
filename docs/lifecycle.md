@@ -77,6 +77,9 @@ There is no timeout and no forced stop. If nothing ever calls `disconnect()`, th
 forever, which is the normal case for a long-running service. A topology that never falls silent
 after `disconnect()` never ends either.
 
+`examples/pipeline` shows it at work: `disconnect()` comes before most of the results exist, and
+the file is still complete when `connect()` returns.
+
 ### Rules for components
 
 In one line: while disconnecting you are still connected, so the others hear you. Once

@@ -5,6 +5,7 @@ members = [
     "objectspell-macros",
     "examples/simple",
     "examples/pubsub",
+    "examples/pipeline",
 ]
 
 [workspace.package]

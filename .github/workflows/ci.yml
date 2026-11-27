@@ -39,7 +39,7 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
-      # Both examples must terminate on their own. Neither calls
+      # Every example must terminate on its own. None calls
       # `std::process::exit`, so a job that hangs here means shutdown is broken —
       # which is exactly what these are here to catch.
       - name: Example - simple
@@ -48,6 +48,10 @@ jobs:
 
       - name: Example - pubsub
         run: cargo run -p pubsub
+        timeout-minutes: 2
+
+      - name: Example - pipeline
+        run: cargo run -p pipeline
         timeout-minutes: 2
 
   msrv:

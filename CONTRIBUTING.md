@@ -32,6 +32,7 @@ And check the examples still run and still exit on their own:
 ```bash
 cargo run -p simple
 cargo run -p pubsub
+cargo run -p pipeline
 ```
 
 ## Writing tests
