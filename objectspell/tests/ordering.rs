@@ -82,7 +82,8 @@ async fn work_queued_before_disconnect_is_still_handled() {
     let log = log();
 
     // Producer sends all five items and `done` before the Connector sees `done`, so
-    // `disconnected` reaches Consumer's queue behind work it has not started yet.
+    // `disconnecting` reaches Consumer's queue behind work it has not started yet. `disconnected`
+    // comes only once that work is handled.
     run(Connector::new().connect((Producer::default(), Consumer::init(log.clone())))).await;
 
     assert_eq!(entries(&log), ["0", "1", "2", "3", "4"]);

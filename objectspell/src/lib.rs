@@ -11,7 +11,8 @@
 //! [`Connector`] wires a topology, queues `connected`, and starts it. It returns once the
 //! topology has shut down. That starts when something calls [`Connector::disconnect`], which
 //! announces it with `disconnecting` and stops nothing. Once nothing is queued and no handler is
-//! running, `connect()` emits `disconnected`, the last signal, and returns.
+//! running, `connect()` emits `disconnected`, the last signal, and returns once its handlers have
+//! returned.
 //!
 //! # Example
 //!

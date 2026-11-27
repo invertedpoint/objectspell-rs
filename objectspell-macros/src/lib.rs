@@ -251,8 +251,8 @@ pub fn state(_attr: TokenStream, item: TokenStream) -> TokenStream {
 
             /// Turn this component into one the Connector can connect.
             ///
-            /// Attaches every receiver written for it, then the built-in Connector receiver
-            /// that lets `disconnect()` stop it. Normally called for you by `connect()`.
+            /// Attaches every receiver written for it, then the built-in Connector receiver,
+            /// which ends its listener on `disconnected`. Normally called for you by `connect()`.
             pub fn into_state(self) -> Box<dyn objectspell::AnyState> {
                 let arc_self = std::sync::Arc::new(objectspell::tokio::sync::Mutex::new(self));
                 let arc_any = std::sync::Arc::clone(&arc_self) as std::sync::Arc<dyn std::any::Any + Send + Sync>;

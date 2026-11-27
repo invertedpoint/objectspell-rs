@@ -10,10 +10,17 @@ use crate::topology::Topology;
 pub trait AnyState: Send + Sync {
     /// Start the signal listening loop, counting what it handles in `topology`.
     ///
+    /// Start it through [`StateCore::spawn_listener`](crate::StateCore::spawn_listener): it is
+    /// the only listener that counts, and the Connector never sees silence for a signal that
+    /// nothing counts as handled.
+    ///
     /// `None` for a state that listens to nothing.
     async fn start_listener(&self, topology: &Topology) -> Option<ListenerHandle>;
 
     /// The sender half of the state's channel. Used by emitters to broadcast signals here.
+    ///
+    /// Every signal queued to it must come through a counted broadcast. Pushing one through this
+    /// sender directly is handled without being sent, which can end the topology early.
     async fn sender(&self) -> Option<tokio::sync::mpsc::UnboundedSender<Signal>>;
 
     /// The channels this state is listening to.

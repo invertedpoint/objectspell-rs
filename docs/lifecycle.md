@@ -114,8 +114,9 @@ which finishes first is undefined.
 Because ordering is per queue, work already queued is handled before a signal queued after it.
 `connected` is queued before any listener starts, so it comes first everywhere. `disconnected`
 comes last: it is emitted only once the topology is silent, and from then on emits are refused, so
-nothing is queued behind it, and it is handled after everything that came before. The stop flag is read *between* signals, never
-during one, so a handler that is already running always finishes.
+nothing is queued behind it, and it is handled after everything that came before. The stop flag
+is read *between* signals, never during one, so a handler that is already running always
+finishes.
 
 What a handler emits while the topology winds down is handled like any other signal, up to
 `disconnected`. Nothing a handler emits before then is dropped, except what goes to a component

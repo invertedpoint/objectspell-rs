@@ -73,8 +73,9 @@ struct Inner {
 ///
 /// A topology is *active* while a signal is queued or a handler runs, and *silent* while it
 /// waits for something outside itself. `Connector::disconnect` announces the end, and
-/// `connect()` returns once the topology is silent. You never make or hold one: `connect()`
-/// creates it and gives a clone to each emitter and listener it wires.
+/// `connect()` returns once the topology is silent. `connect()` creates one and gives a
+/// clone to each emitter and listener it wires. An [`AnyState`](crate::AnyState) implementation
+/// holds it, and a test can make one.
 #[derive(Clone)]
 pub struct Topology(Arc<Inner>);
 
@@ -282,5 +283,36 @@ mod tests {
         .expect("the topology fell silent once changed() had taken the signals");
 
         assert!(topology.is_quiet());
+    }
+
+    /// A send that was past tokio's closed check when the listener died lands after the
+    /// hand-over. Polling the queue made `changed()` its waker, so the late signal wakes it and
+    /// is counted as handled.
+    #[tokio::test]
+    async fn a_signal_that_lands_in_a_handed_over_queue_wakes_changed() {
+        let topology = Topology::new();
+        let sent = topology.emitter();
+        let handled = topology.listener();
+
+        // Left open: it stands in for a closed queue whose last send is still under way.
+        let (tx, queue) = mpsc::unbounded_channel();
+        topology.hand_over(queue, handled);
+        topology.changed().await; // the hand-over's own poke
+
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            sent.add(1);
+            let _ = tx.send(Signal::new("Gone", "late"));
+        });
+
+        // The sleep is polled first, so only the queue's waker can resolve this in time.
+        tokio::select! {
+            biased;
+            () = tokio::time::sleep(Duration::from_secs(5)) => {
+                panic!("the late signal did not wake changed()")
+            }
+            () = topology.changed() => {}
+        }
+        assert!(topology.is_quiet(), "changed() counted the late signal");
     }
 }

@@ -13,8 +13,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **`disconnecting`.** A third Connector signal, emitted by `disconnect()`. It stops nothing:
   every component stays connected and keeps handling signals. Use it to stop whatever brings work
   in from outside.
-- **`Topology`.** What a topology is doing, and when it has fallen silent. `AnyState` and
-  `StateCore` take it where they once took nothing.
+- **`Topology`.** An opaque handle to the shared state that tells when a topology has fallen
+  silent. `AnyState` and `StateCore` take it where they once took nothing.
 - **A line on stderr for each signal emitted after `disconnected`**, naming the signal. Such a
   signal is not delivered.
 - **`ListenerHandle`.** A started listener, on Tokio natively or on the browser's event loop on
@@ -29,9 +29,13 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Shutdown waits for silence.** `disconnect()` emits `disconnecting`. `connect()` emits
   `disconnected`, still the last signal, once nothing is queued and no handler is running, and
   returns once every `disconnected` handler has. There is no time limit.
+- **A topology whose listeners have all died waits for `disconnect()`.** `connect()` now waits for
+  it, as docs/lifecycle.md says, where 0.1.0 returned `Ok(())`.
 - **Signatures.** `AnyState::start_listener` and `AnyState::connect_receiver` take a `&Topology`,
   and so do `EmitterCore::connect` and `StateCore::spawn_listener`. Code that implements
-  `AnyState` or calls these by hand must follow.
+  `AnyState` or calls these by hand must follow. An `AnyState` must start its listener through
+  `StateCore::spawn_listener`, the only listener that counts, and every signal it queues must come
+  through a counted broadcast, never pushed through `sender()` directly.
 - **A hand-written Connector receiver needs `disconnecting`**, next to `connected` and
   `disconnected`. It may do nothing.
 - **The Connector's senders are crate-private.** Only `connect()` and `disconnect()` emit its

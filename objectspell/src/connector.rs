@@ -53,8 +53,10 @@ pub trait Connector {
 
 /// Starts and stops a topology.
 ///
-/// `connect` checks the wiring, starts every component, and emits `connected`. It does not
+/// `connect` checks the wiring, queues `connected`, and starts every component. It does not
 /// return until the topology has shut down, so it is normally the whole program.
+/// [`disconnect`](Connector::disconnect) announces the end, and `connect` returns once the
+/// topology is silent and every `disconnected` handler has returned.
 #[objectspell::state]
 pub struct Connector {}
 
@@ -66,8 +68,8 @@ impl Connector {
         }
     }
 
-    /// Check the wiring, connect every State to the emitters it listens to, start them, and
-    /// emit `connected`.
+    /// Check the wiring, connect every State to the emitters it listens to, queue
+    /// `connected`, and start them.
     ///
     /// Does not return until the topology has shut down, so it is normally the whole program.
     /// That is when [`disconnect`](Connector::disconnect) has been called and the topology has
@@ -157,7 +159,8 @@ impl Connector {
     ///
     /// This stops nothing. Every component is still connected, handles what is queued and what
     /// is emitted from now on, and hears what the others emit, `disconnecting` handlers
-    /// included. [`connect`](Connector::connect) returns once the topology is silent. Stop
+    /// included. [`connect`](Connector::connect) emits `disconnected` once the topology is silent, and
+    /// returns after that signal's handlers. Stop
     /// whatever brings work in from outside (servers, timers, spawned tasks) in a
     /// `disconnecting` handler.
     ///

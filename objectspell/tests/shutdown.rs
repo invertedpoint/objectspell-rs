@@ -80,7 +80,7 @@ impl Connector for Watcher {
 
     async fn disconnected(&self) {
         // Slow on purpose: `connect()` has to wait for this handler, not just for the
-        // listener's queue to empty. Were it to stop waiting, the log would be empty here
+        // listener's queue to empty. Were it to stop waiting, the log would lack `disconnected`
         // every time, not only when the handler happens to run late.
         tokio::time::sleep(Duration::from_millis(50)).await;
         self.log.lock().unwrap().push("disconnected".to_string());
