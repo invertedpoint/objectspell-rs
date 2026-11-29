@@ -185,7 +185,8 @@ fix it for local ones too — `docs/limitations.md` currently admits there is no
 
 ## Prototype: a companion crate
 
-`~/lab/portalcraft-rs` tries the "companion crate" side of the first open question, for browsers
+[portalcraft-rs](https://github.com/invertedpoint/portalcraft-rs) tries the "companion crate"
+side of the first open question, for browsers
 over WebTransport rather than a broker. It needs two core changes and no `Transport` trait:
 listeners that run on the browser's event loop (`ListenerHandle`), and an optional `serde`
 feature with which every emitter registers an encoder (`objectspell::encoding`). Remote
