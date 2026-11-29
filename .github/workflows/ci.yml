@@ -29,10 +29,17 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      - name: Clippy - serde
+        run: cargo clippy -p objectspell --all-targets --features serde -- -D warnings
+
       # Includes the doctests, which compile and run both the crate-level
       # example and the README's quick start.
       - name: Tests
         run: cargo test --workspace
+
+      # The encoders exist only with the feature, and so do their tests.
+      - name: Tests - serde
+        run: cargo test -p objectspell --features serde
 
       - name: Rustdoc
         run: cargo doc --no-deps --workspace
@@ -53,6 +60,41 @@ jobs:
       - name: Example - pipeline
         run: cargo run -p pipeline
         timeout-minutes: 2
+
+  wasm32:
+    name: wasm32
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown, wasm32-wasip1
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      # In a browser a listener runs on the page's event loop rather than Tokio.
+      # No native build compiles that code, so only these steps can catch it
+      # breaking.
+      - name: Clippy - browser
+        run: cargo clippy -p objectspell --target wasm32-unknown-unknown -- -D warnings
+
+      - name: Clippy - browser, serde
+        run: cargo clippy -p objectspell --target wasm32-unknown-unknown --features serde -- -D warnings
+
+      # WASI has no browser event loop, so its listeners stay on Tokio. The
+      # browser code cannot build without wasm-bindgen-futures, so a WASI build
+      # that passes without it shows the browser code was left out.
+      - name: Check - WASI
+        run: |
+          cargo check -p objectspell --target wasm32-wasip1
+          deps=$(cargo tree -p objectspell --target wasm32-wasip1 -e normal)
+          if grep -q wasm-bindgen <<< "$deps"; then
+            echo "::error::wasm-bindgen-futures is in the WASI build: the browser gate is too wide"
+            exit 1
+          fi
 
   msrv:
     name: MSRV
