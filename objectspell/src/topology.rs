@@ -1,4 +1,4 @@
-//! What a topology is doing: whether anything is queued or running, and whether it is closed.
+//! How the Connector tells that a topology has fallen silent.
 //!
 //! Every emitter counts the copies of a signal it queues, and every listener counts the signals
 //! it has finished. A topology is *silent* when the two totals are equal, which can only be so
@@ -72,10 +72,10 @@ struct Inner {
 /// topology has fallen silent.
 ///
 /// A topology is *active* while a signal is queued or a handler runs, and *silent* while it
-/// waits for something outside itself. `Connector::disconnect` announces the end, and
-/// `connect()` returns once the topology is silent. `connect()` creates one and gives a
-/// clone to each emitter and listener it wires. An [`AnyState`](crate::AnyState) implementation
-/// holds it, and a test can make one.
+/// waits for something outside itself. `Connector::disconnect` announces the end. Once the
+/// topology is silent, `connect()` emits `disconnected`, and returns after that signal's
+/// handlers. `connect()` creates one and gives a clone to each emitter and listener it wires. An
+/// [`AnyState`](crate::AnyState) implementation holds it, and a test can make one.
 #[derive(Clone)]
 pub struct Topology(Arc<Inner>);
 

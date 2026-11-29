@@ -14,7 +14,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   every component stays connected and keeps handling signals. Use it to stop whatever brings work
   in from outside.
 - **`Topology`.** An opaque handle to the shared state that tells when a topology has fallen
-  silent. `AnyState` and `StateCore` take it where they once took nothing.
+  silent.
 - **A line on stderr for each signal emitted after `disconnected`**, naming the signal. Such a
   signal is not delivered.
 - **`ListenerHandle`.** A started listener: on Tokio, or in a browser (`wasm32-unknown-unknown`)

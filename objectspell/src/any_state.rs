@@ -19,8 +19,9 @@ pub trait AnyState: Send + Sync {
 
     /// The sender half of the state's channel. Used by emitters to broadcast signals here.
     ///
-    /// Every signal queued to it must come through a counted broadcast. Pushing one through this
-    /// sender directly is handled without being sent, which can end the topology early.
+    /// Every signal queued to it must come through a counted broadcast. A signal pushed through
+    /// this sender directly is counted as handled but never as sent, so the counts no longer
+    /// match: the topology can end early, or never end.
     async fn sender(&self) -> Option<tokio::sync::mpsc::UnboundedSender<Signal>>;
 
     /// The channels this state is listening to.

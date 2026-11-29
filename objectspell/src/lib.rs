@@ -95,7 +95,7 @@ pub mod receiver;
 pub mod signal;
 /// A component's queue, listener, and dispatch.
 pub mod state;
-/// What a topology is doing, and when it has fallen silent.
+/// Telling when a topology has fallen silent.
 pub mod topology;
 /// Checking a topology before it starts.
 pub mod wiring;

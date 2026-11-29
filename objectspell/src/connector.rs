@@ -159,10 +159,9 @@ impl Connector {
     ///
     /// This stops nothing. Every component is still connected, handles what is queued and what
     /// is emitted from now on, and hears what the others emit, `disconnecting` handlers
-    /// included. [`connect`](Connector::connect) emits `disconnected` once the topology is silent, and
-    /// returns after that signal's handlers. Stop
-    /// whatever brings work in from outside (servers, timers, spawned tasks) in a
-    /// `disconnecting` handler.
+    /// included. [`connect`](Connector::connect) emits `disconnected` once the topology is
+    /// silent, and returns after that signal's handlers. Stop whatever brings work in from
+    /// outside (servers, timers, spawned tasks) in a `disconnecting` handler.
     ///
     /// It acts once: a second call, from anywhere, does nothing.
     pub async fn disconnect(&self) {
