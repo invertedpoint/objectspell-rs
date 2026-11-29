@@ -17,15 +17,16 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   silent. `AnyState` and `StateCore` take it where they once took nothing.
 - **A line on stderr for each signal emitted after `disconnected`**, naming the signal. Such a
   signal is not delivered.
-- **`ListenerHandle`.** A started listener, on Tokio natively or on the browser's event loop on
-  `wasm32`. `finished()` resolves once it has ended, however it ended.
+- **`ListenerHandle`.** A started listener: on Tokio, or in a browser (`wasm32-unknown-unknown`)
+  on the browser's event loop. `finished()` resolves once it has ended, however it ended.
 
 ### Changed
 
-- **Listeners run in browsers.** On `wasm32` a listener is spawned onto the browser's event loop
-  rather than Tokio. `AnyState::start_listener` and `StateCore::spawn_listener` now return
-  `Option<ListenerHandle>` instead of `Option<JoinHandle<()>>`; code that implements `AnyState` or
-  calls `spawn_listener` by hand must follow. Components written with the macros are unaffected.
+- **Listeners run in browsers.** On `wasm32-unknown-unknown` a listener is spawned onto the
+  browser's event loop rather than Tokio; on WASI it stays on Tokio. `AnyState::start_listener`
+  and `StateCore::spawn_listener` now return `Option<ListenerHandle>` instead of
+  `Option<JoinHandle<()>>`; code that implements `AnyState` or calls `spawn_listener` by hand must
+  follow. Components written with the macros are unaffected.
 - **Shutdown waits for silence.** `disconnect()` emits `disconnecting`. `connect()` emits
   `disconnected`, still the last signal, once nothing is queued and no handler is running, and
   returns once every `disconnected` handler has. There is no time limit.

@@ -1,23 +1,24 @@
 //! A running listener, on whichever executor this target has.
 //!
-//! Natively a listener is a Tokio task. In a browser there is no Tokio runtime to spawn onto —
-//! nothing can drive one without blocking the page — so the listener goes to the browser's own
-//! event loop instead, and a oneshot channel stands in for the join.
+//! A listener is a Tokio task everywhere but in a browser (`wasm32-unknown-unknown`). There is no
+//! Tokio runtime to spawn onto there — nothing can drive one without blocking the page — so the
+//! listener goes to the browser's own event loop instead, and a oneshot channel stands in for the
+//! join. WASI has no such loop, and Tokio runs there.
 
 use std::future::Future;
 
 /// A listener that has been started. Await [`ListenerHandle::finished`] to learn it has ended.
 pub struct ListenerHandle(Inner);
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 type Inner = tokio::task::JoinHandle<()>;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 type Inner = tokio::sync::oneshot::Receiver<()>;
 
 impl ListenerHandle {
     /// Start `task` on Tokio.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn spawn<F>(task: F) -> Self
     where
         F: Future<Output = ()> + Send + 'static,
@@ -26,7 +27,7 @@ impl ListenerHandle {
     }
 
     /// Start `task` on the browser's event loop.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     pub fn spawn<F>(task: F) -> Self
     where
         F: Future<Output = ()> + 'static,
