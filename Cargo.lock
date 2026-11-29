@@ -100,7 +100,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "objectspell"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "erased-serde",
@@ -114,7 +114,7 @@ dependencies = [
 
 [[package]]
 name = "objectspell-macros"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -135,7 +135,7 @@ checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
 
 [[package]]
 name = "pipeline"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "objectspell",
  "tokio",
@@ -152,7 +152,7 @@ dependencies = [
 
 [[package]]
 name = "pubsub"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "objectspell",
  "tokio",
@@ -217,7 +217,7 @@ dependencies = [
 
 [[package]]
 name = "simple"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "objectspell",
  "tokio",

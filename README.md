@@ -15,7 +15,7 @@ Built on Tokio. Four dependencies.
 
 ```toml
 [dependencies]
-objectspell = "0.1"
+objectspell = "0.2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
