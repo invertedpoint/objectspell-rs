@@ -7,7 +7,7 @@ Proposed. Not scheduled. Large — would land over several releases, and is brea
 ## Problem
 
 `docs/limitations.md` says this is a wiring library, not a message broker, and tells you to use a
-broker and let ObjectSpell organise the components around it. That is honest, but it stops one
+broker and let objectspell organise the components around it. That is honest, but it stops one
 step short: it does not say *how*. Everyone who follows the advice invents the same things —
 an envelope format, a topic naming rule, where to put the partition key, what a signal means when
 it reaches three replicas instead of one.

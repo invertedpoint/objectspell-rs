@@ -1,4 +1,4 @@
-# ObjectSpell
+# objectspell
 
 [![CI](https://github.com/invertedpoint/objectspell-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/invertedpoint/objectspell-rs/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/objectspell.svg)](https://crates.io/crates/objectspell)
@@ -6,7 +6,7 @@
 [![license](https://img.shields.io/crates/l/objectspell.svg)](https://github.com/invertedpoint/objectspell-rs/blob/main/LICENSE)
 
 Connect async components with signals, without registries, trait objects you have to hand out,
-or callback lists. You declare what a component sends and what it listens to; ObjectSpell
+or callback lists. You declare what a component sends and what it listens to; objectspell
 connects them by type name.
 
 Built on Tokio. Four dependencies.
@@ -106,7 +106,7 @@ The same program split across real files is in [`examples/simple`](https://githu
 ## The four pieces
 
 - **Emitter** — `#[objectspell::emitter]` on a `trait` block declares the signals a component
-  can send. The methods have no bodies; they are declarations, and ObjectSpell generates the
+  can send. The methods have no bodies; they are declarations, and objectspell generates the
   senders.
 - **State** — `#[objectspell::state]` on a struct makes it a component. It owns a queue and
   handles one signal at a time, so its own fields need no lock.

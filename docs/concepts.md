@@ -1,6 +1,6 @@
 # Concepts
 
-ObjectSpell has four pieces. Everything else is built from them.
+objectspell has four pieces. Everything else is built from them.
 
 ## Emitter
 
