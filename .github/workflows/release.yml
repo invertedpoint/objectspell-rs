@@ -29,6 +29,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
+          targets: wasm32-unknown-unknown, wasm32-wasip1
           components: rustfmt, clippy
 
       # A mis-tagged release cannot be undone any more than a wrong one can, so
@@ -51,8 +52,29 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      - name: Clippy - serde
+        run: cargo clippy -p objectspell --all-targets --features serde -- -D warnings
+
+      - name: Clippy - browser
+        run: cargo clippy -p objectspell --target wasm32-unknown-unknown -- -D warnings
+
+      - name: Clippy - browser, serde
+        run: cargo clippy -p objectspell --target wasm32-unknown-unknown --features serde -- -D warnings
+
+      - name: Check - WASI
+        run: |
+          cargo check -p objectspell --target wasm32-wasip1
+          deps=$(cargo tree -p objectspell --target wasm32-wasip1 -e normal)
+          if grep -q wasm-bindgen <<< "$deps"; then
+            echo "::error::wasm-bindgen-futures is in the WASI build: the browser gate is too wide"
+            exit 1
+          fi
+
       - name: Tests
         run: cargo test --workspace
+
+      - name: Tests - serde
+        run: cargo test -p objectspell --features serde
 
       - name: Rustdoc
         run: cargo doc --no-deps --workspace

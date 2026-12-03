@@ -1,0 +1,10 @@
+[package]
+name = "pipeline"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+objectspell = { path = "../../objectspell" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "fs", "io-util"] }

@@ -28,6 +28,8 @@ impl Connector for X {
         self.action().await;
     }
 
+    async fn disconnecting(&self) {}
+
     async fn disconnected(&self) {
         println!("X.Connector.disconnected");
     }

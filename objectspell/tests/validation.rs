@@ -56,6 +56,7 @@ pub struct HalfConnector {}
 #[objectspell::receiver]
 impl Connector for HalfConnector {
     async fn connected(&self) {}
+    async fn disconnecting(&self) {}
     // `disconnected` is missing.
 }
 

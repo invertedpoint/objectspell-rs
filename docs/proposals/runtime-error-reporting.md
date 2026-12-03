@@ -15,6 +15,7 @@ path, the library improvises differently at each site where something can go wro
 | `state.rs`, unhandled route | `eprintln!`, continues | the same |
 | `signal.rs`, `expect_param` | panics inside the task | the component dies |
 | `connector.rs`, `let _ = handle.await` | discards the result | nothing at all |
+| `emitter.rs`, emit after `disconnected` | `eprintln!`, sends nothing | a line on stderr, signal dropped |
 
 These are one defect wearing three costumes. A library should not write to stderr, and should not
 panic on data a caller could legitimately produce.

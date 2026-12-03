@@ -3,6 +3,53 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.2.0 - 2026-11-30
+
+### Added
+
+- **The `serde` feature.** Every emitter also registers an encoder that turns one of its signals
+  into a serialisable tuple of arguments (`objectspell::encoding`). Off by default. A signal
+  with a parameter that is not `serde::Serialize` gets no encoder, and `serializable` says so.
+- **`disconnecting`.** A third Connector signal, emitted by `disconnect()`. It stops nothing:
+  every component stays connected and keeps handling signals. Use it to stop whatever brings work
+  in from outside.
+- **`Topology`.** An opaque handle to the shared state that tells when a topology has fallen
+  silent.
+- **A line on stderr for each signal emitted after `disconnected`**, naming the signal. Such a
+  signal is not delivered.
+- **`ListenerHandle`.** A started listener: on Tokio, or in a browser (`wasm32-unknown-unknown`)
+  on the browser's event loop. `finished()` resolves once it has ended, however it ended.
+
+### Changed
+
+- **Listeners run in browsers.** On `wasm32-unknown-unknown` a listener is spawned onto the
+  browser's event loop rather than Tokio; on WASI it stays on Tokio. `AnyState::start_listener`
+  and `StateCore::spawn_listener` now return `Option<ListenerHandle>` instead of
+  `Option<JoinHandle<()>>`; code that implements `AnyState` or calls `spawn_listener` by hand must
+  follow. Components written with the macros are unaffected.
+- **Shutdown waits for silence.** `disconnect()` emits `disconnecting`. `connect()` emits
+  `disconnected`, still the last signal, once nothing is queued and no handler is running, and
+  returns once every `disconnected` handler has. There is no time limit.
+- **A topology whose listeners have all died waits for `disconnect()`.** `connect()` now waits for
+  it, as docs/lifecycle.md says, where 0.1.0 returned `Ok(())`.
+- **Signatures.** `AnyState::start_listener` and `AnyState::connect_receiver` take a `&Topology`,
+  and so do `EmitterCore::connect` and `StateCore::spawn_listener`. Code that implements
+  `AnyState` or calls these by hand must follow. An `AnyState` must start its listener through
+  `StateCore::spawn_listener`, the only listener that counts, and every signal it queues must come
+  through a counted broadcast, never pushed through `sender()` directly.
+- **A hand-written Connector receiver needs `disconnecting`**, next to `connected` and
+  `disconnected`. It may do nothing.
+- **The Connector's senders are crate-private.** Only `connect()` and `disconnect()` emit its
+  signals.
+- **tokio 1.38** is the minimum, up from 1.
+
+### Fixed
+
+- **The race in #2**, where a shutdown could split one broadcast so that some receivers heard it
+  and others did not, and the same race at start-up.
+- **Signals emitted while the topology winds down are no longer lost.** What handlers emit
+  between `disconnect()` and `disconnected` is handled.
+
 ## 0.1.0 - 2026-09-15
 
 First release.

@@ -32,6 +32,7 @@ And check the examples still run and still exit on their own:
 ```bash
 cargo run -p simple
 cargo run -p pubsub
+cargo run -p pipeline
 ```
 
 ## Writing tests
@@ -53,9 +54,15 @@ it is:
 | `wiring.rs` | registration and declared routes | none — never calls `connect()` |
 | `shutdown.rs` | stopping a topology | one |
 | `ordering.rs` | work queued before shutdown | one |
+| `draining.rs` | work in progress and `disconnecting` emits are finished | one |
+| `panics.rs` | a panicking handler does not keep the topology from ending | one |
 | `validation.rs` | the three wiring errors | none, though it does call `connect()` |
 | `macros.rs` | what the macros generate | none |
 | `lints.rs` | the macros emit nothing undocumented | none |
+| unit tests in `src/connector.rs` | `disconnect()` during a broadcast | one, `Relay` |
+
+The unit tests in `objectspell/src/` are a binary of their own, with one `Connector` receiver
+(`Relay`, in `connector.rs`), so any other topology connected there must contain a `Relay`.
 
 Three more things worth knowing:
 

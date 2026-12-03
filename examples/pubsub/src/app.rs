@@ -33,6 +33,8 @@ impl Connector for App {
         self.started().await;
     }
 
+    async fn disconnecting(&self) {}
+
     async fn disconnected(&self) {}
 }
 

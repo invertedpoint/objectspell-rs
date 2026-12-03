@@ -15,7 +15,7 @@ Built on Tokio. Four dependencies.
 
 ```toml
 [dependencies]
-objectspell = "0.1"
+objectspell = "0.2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
@@ -43,6 +43,8 @@ mod x {
         async fn connected(&self) {
             self.something_happened("OK Computer".to_string()).await;
         }
+
+        async fn disconnecting(&self) {}
 
         async fn disconnected(&self) {}
     }
@@ -110,13 +112,15 @@ The same program split across real files is in [`examples/simple`](examples/simp
   handles one signal at a time, so its own fields need no lock.
 - **Receiver** — `#[objectspell::receiver]` on an impl block, **named after the component it
   listens to**.
-- **Connector** — starts and stops the whole topology.
+- **Connector** — starts and stops the whole topology. `disconnect()` announces the shutdown, and
+  `connect()` ends it once nothing is queued and no handler is running.
 
 ## Documentation
 
 - [Concepts](docs/concepts.md) — the four pieces and how a signal travels
 - [Wiring](docs/wiring.md) — the naming rule, and what happens when it is wrong
-- [Lifecycle](docs/lifecycle.md) — starting up, shutting down, and message order
+- [Lifecycle](docs/lifecycle.md) — starting up, shutting down, the rules for components, and
+  message order
 - [Limitations](docs/limitations.md) — what this library does not do
 
 Runnable examples live in [`examples/`](examples). Changes are recorded in

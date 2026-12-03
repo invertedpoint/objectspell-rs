@@ -45,6 +45,8 @@ impl Connector for Starter {
         self.started().await;
     }
 
+    async fn disconnecting(&self) {}
+
     async fn disconnected(&self) {}
 }
 
@@ -72,7 +74,15 @@ impl Connector for Watcher {
         self.log.lock().unwrap().push("connected".to_string());
     }
 
+    async fn disconnecting(&self) {
+        self.log.lock().unwrap().push("disconnecting".to_string());
+    }
+
     async fn disconnected(&self) {
+        // Slow on purpose: `connect()` has to wait for this handler, not just for the
+        // listener's queue to empty. Were it to stop waiting, the log would lack `disconnected`
+        // every time, not only when the handler happens to run late.
+        tokio::time::sleep(Duration::from_millis(50)).await;
         self.log.lock().unwrap().push("disconnected".to_string());
     }
 }
@@ -85,5 +95,8 @@ async fn a_hand_written_connector_receiver_runs_and_the_component_still_stops() 
 
     // `connect()` returning is the proof that the built-in handler ran too: it waits on
     // Watcher's listener, which only ends once the stop flag is set.
-    assert_eq!(entries(&log), ["connected", "disconnected"]);
+    assert_eq!(
+        entries(&log),
+        ["connected", "disconnecting", "disconnected"]
+    );
 }

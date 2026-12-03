@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed. Not scheduled. Needs to land in both implementations to keep them aligned.
+Proposed. Not scheduled.
 
 ## Problem
 
@@ -11,10 +11,10 @@ topology where one is missing. The rule is a good default: silence about a signa
 usually an oversight, and finding it at startup beats finding it when the signal first fires.
 
 But a component often genuinely cares about only part of a channel. Today it must still write
-the other handlers as empty bodies. This repository's own `pubsub` example carries six of them:
-`app::Connector::disconnected`, `app::Weather::weather_determined`,
-`app::News::something_happened`, `connector::App::started`, `weather::App::stopped`, and
-`news::App::stopped`. The shutdown and ordering tests add two more.
+the other handlers as empty bodies. This repository's own `pubsub` example carries seven of them:
+`app::Connector::disconnecting`, `app::Connector::disconnected`,
+`app::Weather::weather_determined`, `app::News::something_happened`, `connector::App::started`,
+`weather::App::stopped`, and `news::App::stopped`. The tests add more of their own.
 
 An empty body is indistinguishable from a handler someone meant to fill in. The rule that was
 supposed to catch oversights ends up manufacturing things that look exactly like oversights.
