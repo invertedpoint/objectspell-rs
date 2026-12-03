@@ -3,7 +3,7 @@
 [![CI](https://github.com/invertedpoint/objectspell-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/invertedpoint/objectspell-rs/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/objectspell.svg)](https://crates.io/crates/objectspell)
 [![docs.rs](https://docs.rs/objectspell/badge.svg)](https://docs.rs/objectspell)
-[![license](https://img.shields.io/crates/l/objectspell.svg)](LICENSE)
+[![license](https://img.shields.io/crates/l/objectspell.svg)](https://github.com/invertedpoint/objectspell-rs/blob/main/LICENSE)
 
 Connect async components with signals, without registries, trait objects you have to hand out,
 or callback lists. You declare what a component sends and what it listens to; ObjectSpell
@@ -101,7 +101,7 @@ Notice that `x` and `y` never refer to each other's types. The only thing linkin
 name: `y` declares `impl X for Y`, which means *"on `Y`, handle signals from `X`"*. The trait
 position names the component you are listening **to**.
 
-The same program split across real files is in [`examples/simple`](examples/simple).
+The same program split across real files is in [`examples/simple`](https://github.com/invertedpoint/objectspell-rs/tree/main/examples/simple).
 
 ## The four pieces
 
@@ -117,16 +117,21 @@ The same program split across real files is in [`examples/simple`](examples/simp
 
 ## Documentation
 
-- [Concepts](docs/concepts.md) — the four pieces and how a signal travels
-- [Wiring](docs/wiring.md) — the naming rule, and what happens when it is wrong
-- [Lifecycle](docs/lifecycle.md) — starting up, shutting down, the rules for components, and
-  message order
-- [Limitations](docs/limitations.md) — what this library does not do
+- [Concepts](https://github.com/invertedpoint/objectspell-rs/blob/main/docs/concepts.md) — the
+  four pieces and how a signal travels
+- [Wiring](https://github.com/invertedpoint/objectspell-rs/blob/main/docs/wiring.md) — the naming
+  rule, and what happens when it is wrong
+- [Lifecycle](https://github.com/invertedpoint/objectspell-rs/blob/main/docs/lifecycle.md) —
+  starting up, shutting down, the rules for components, and message order
+- [Limitations](https://github.com/invertedpoint/objectspell-rs/blob/main/docs/limitations.md) —
+  what this library does not do
 
-Runnable examples live in [`examples/`](examples). Changes are recorded in
-[CHANGELOG.md](CHANGELOG.md), and [CONTRIBUTING.md](CONTRIBUTING.md) covers the checks and how
-the test suite is laid out.
+Runnable examples live in
+[`examples/`](https://github.com/invertedpoint/objectspell-rs/tree/main/examples). Changes are
+recorded in [CHANGELOG.md](https://github.com/invertedpoint/objectspell-rs/blob/main/CHANGELOG.md),
+and [CONTRIBUTING.md](https://github.com/invertedpoint/objectspell-rs/blob/main/CONTRIBUTING.md)
+covers the checks and how the test suite is laid out.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](https://github.com/invertedpoint/objectspell-rs/blob/main/LICENSE).
