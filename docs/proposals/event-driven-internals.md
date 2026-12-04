@@ -1,0 +1,365 @@
+# Proposal: build the library's internals from events
+
+## Status
+
+Proposed. Not scheduled. Breaking only for code that implements `AnyState`, or drives
+`EmitterCore` or `StateCore` by hand, so it would ship as 0.3.0. Components written with the
+macros, and what their topologies do, stay the same.
+
+## Problem
+
+objectspell lets a component declare what it sends and what it listens to, and never name its
+peers. The library itself is not built that way. It is a set of procedures that know about each
+other, and 0.2.0 made that plain:
+
+- `Connector::connect` runs seven numbered steps that do five jobs: it collects facts about
+  every component, checks the wiring, links emitters to queues, starts the listeners, and
+  supervises shutdown.
+- Those facts never change once `into_state()` has run: a component's name, the routes it sends,
+  the receivers it has. Yet `connect()` and `validate` ask for them again and again through
+  `AnyState`'s async methods, seven of the eight behind the component's lock. `emitter_name()`
+  is asked three times per component.
+- Counting for silence is one job spread over four files: `topology.rs`, `emitter.rs`,
+  `state.rs` and `connector.rs`.
+- The lifecycle is a state machine nobody named. It lives in five flags across three structs:
+  `stopping` and `closed` in `Topology`, `lifecycle` in `EmitterCore`, and `is_stopped` and
+  `connector_installed` in `StateCore`.
+- `Topology::changed` takes over a dead listener's queue with `poll_fn` and a borrowed waker.
+  `wake()` is called from four places so that the Connector checks again.
+- `wiring::validate` nests loops over an async interface.
+
+The library is small: about 870 lines of code without comments and tests. The problem is its
+shape, not its size. No job can be read in one place, and each planned feature adds a step to
+`connect()` and a flag to some struct. Runtime error reporting, for example, would add another
+way for a listener to end, and a wind-down of its own.
+
+## Goals
+
+- Every internal job in its own small module. A module knows only the moments it reacts to and
+  the ones it emits, never another module.
+- One model inside and out: modules talk the way components do, in one direction, wired in one
+  place.
+- `connect()` and `disconnect()` short enough to read at a glance.
+- New behaviour, such as error reporting or tracing, added as one more reacting module rather
+  than one more step.
+
+## Non-goals
+
+- Fewer lines. Expect about the same count: more named things, each of them smaller.
+- Any change to what users write or what their topologies do. The three macros, `Connector`,
+  `WiringError`, `Signal` and the `serde` encoders stay as they are.
+
+## Anti-goals
+
+The change has failed, even if every test passes, if:
+
+- sending or handling a signal costs measurably more;
+- the order that makes shutdown correct can no longer be read in one place;
+- the core needs a lifecycle of its own: tasks, queues, or objectspell's own runtime.
+
+## Approaches considered
+
+**How far the events reach.** Two options were weighed:
+
+- *Where several parts react.* Events for lifecycle moments only, checks as plain functions over
+  data, and per-signal counting as direct calls in one module.
+- *One model everywhere.* Every internal step goes through the same core, including each
+  signal's send and handle, and the checks.
+
+The second was chosen, for one model inside and out. Its costs turned out smaller than they
+looked. Static calls make the per-signal moments free (see "Each signal, before and after"),
+and the checks fit as reactions to one fact each (see "How the checks react").
+
+**How the core lets modules react.** Three shapes were weighed:
+
+- *A. Subscriber lists.* Each moment keeps a list of closures, filled once per `connect()`.
+  This is the classic observer and the most flexible. But every signal pays an indirect call per
+  subscriber, and every subscriber with state sits behind an `Arc`.
+- *B. Trait impls and one table.* A module states what it reacts to as
+  `impl On<Handled> for Ledger`. One file lists, for each moment, who reacts and in what order.
+  The calls are static.
+- *C. One enum and one match.* The smallest, and also static. But one `match` knows every module
+  and every moment, and the modules declare nothing.
+
+B was chosen because it follows objectspell's own rules most closely:
+
+- a module says what it reacts to next to its own code, as `impl X for Y` does;
+- only one place knows the whole list, as `main.rs` does for components;
+- moments go in one direction;
+- and no signal pays for any of it.
+
+**How the checks react.** Two options were weighed:
+
+- *One moment for all.* `Collected` carries every component, and three stateless rules each
+  walk all of it.
+- *One moment per fact.* A census announces each component as `Joined`, then each receiver as
+  `Listening`, and each rule reacts to one fact.
+
+Per fact was chosen. Each rule becomes a reaction with no loop of its own. And because the
+channels and routes rules react to the same `Listening` in table order, the first mistake
+reported stays the one 0.2.0 reports. The rules keep a little state, the names and routes that
+have joined, and a fresh topology for every check makes that safe.
+
+Two more options were dropped early: an async core, and building on objectspell's own signals.
+Either would need wiring and shutdown-by-silence before it could work, and those are exactly
+the jobs the core exists to do. You can't set up a telephone exchange by phoning through it.
+
+## Proposed change
+
+### Two layers
+
+- **Signals** are the product. They travel between users' components through queues and
+  listener tasks, as now.
+- **Moments** are how the library's own modules talk to each other. They are synchronous, stay
+  in one process, and users never see them. Sending a signal produces moments (`Sending`,
+  `NotSent`), and so does handling one (`Handled`).
+
+### The core
+
+This is all of it:
+
+```rust
+/// A module that reacts to moment `M`. It may emit more moments on `bus`.
+pub(crate) trait On<M> {
+    fn on(&self, moment: &M, bus: &Bus);
+}
+
+/// The bus carries moment `M` to the modules its table lists for it, in order.
+pub(crate) trait Emit<M> {
+    fn emit(&self, moment: M);
+}
+```
+
+`Bus` owns every module as a field and implements `Emit<M>` once per moment. Those impls make
+up the table. They live in one file, the only place that names every module:
+
+```rust
+impl Emit<Stopping> for Bus {
+    fn emit(&self, moment: Stopping) {
+        self.lifecycle.on(&moment, self); // emits `disconnecting` first
+        self.ledger.on(&moment, self);    // then checks for silence
+    }
+}
+```
+
+A moment that nothing reacts to has an empty impl and compiles to nothing.
+
+### Rules
+
+1. **One direction.** A reaction returns nothing. To answer, a module emits a moment back. This
+   is the same rule objectspell gives components ("Signals are one-way",
+   [limitations](../limitations.md)).
+2. **Synchronous and depth-first.** A moment emitted inside a reaction is handled completely
+   before the next module in the outer list runs.
+3. **The table is the only wiring.** The order of a list is the order of the reactions, and the
+   order that makes shutdown correct is written there.
+4. **No reading across modules.** A module keeps its own copy of what it needs, learned from
+   moments: the ledger keeps its own `stopping`, delivery its own `closed`. That is how
+   components work too, and it means each module can be tested by feeding it moments. There is
+   one exception, at the boundary: `connect()` and `validate()` read the verdict, and
+   `connect()` waits for the listeners, because both have to return a value.
+5. **No lock held while emitting.** A nested reaction may need the same lock.
+6. **Reactions to `ListenerDied` must not panic.** They run while a thread is unwinding.
+
+### Moments and who reacts
+
+**Checking and starting.** These are two emits. Checking is the first. Starting is the second,
+and `connect()` makes it only after a clean verdict, so a rejected topology starts nothing.
+
+| Moment | Emitted by | Reactions, in order |
+|---|---|---|
+| `Collected { components }` | `connect()` or `validate()` | census |
+| `Joined { name, sends }` | census, once per component, all before any `Listening` | names rule, channels rule, routes rule |
+| `Listening { component, channel, routes }` | census, once per receiver written for a component: components in order, channels sorted | channels rule, routes rule |
+| `Rejected(WiringError)` | a rule | verdict keeps the first |
+| `Accepted { components }` | `connect()`, only after a clean verdict | delivery gives each emitter the queues of the components that listen to its name, gives each component its link, then emits `Linked` |
+| `Linked { components }` | delivery | lifecycle queues `connected`, then listeners start each listener |
+
+Every `Joined` comes before any `Listening` because a receiver may name a component that comes
+later in the tuple. That order lets each rule judge a `Listening` as soon as it arrives.
+
+**Each signal:**
+
+| Moment | Emitted by | Reactions, in order |
+|---|---|---|
+| `Emitted { from, signal }` | an emitter (`EmitterCore::broadcast`) | delivery |
+| `Sending { from, copies }` | delivery, before the first copy | ledger counts them |
+| `Sent { signal }` | delivery, after each copy | none (in tests, the pause hook) |
+| `NotSent { from }` | delivery, when a queue is gone | ledger takes one back |
+| `Refused { signal }` | delivery, after `Closed`, unless the signal is the Connector's | report prints the stderr line |
+| `Handled { listener, queue }` | a listener, once a signal's handlers return | ledger counts it |
+| `Unrouted { signal }` | a listener, for a signal no handler takes | report prints the stderr line |
+| `ListenerDied { listener, queue, in_hand }` | a listener's guard, while unwinding | ledger counts the signal in hand; drain takes the queue |
+
+**Stopping:**
+
+| Moment | Emitted by | Reactions, in order |
+|---|---|---|
+| `StopAsked` | `disconnect()` | phase |
+| `Stopping` | phase, the first time only | lifecycle sends `disconnecting`; ledger notes that it is stopping and checks for silence |
+| `Quiet` | ledger, once stopping and every count matches | phase |
+| `Closed` | phase, the first time only | delivery refuses all signals but the Connector's from now on; lifecycle sends `disconnected` |
+
+### The modules
+
+| Module | Holds | Reacts to | Emits |
+|---|---|---|---|
+| census | nothing | `Collected` | `Joined`, `Listening` |
+| names rule | the names seen so far | `Joined` | `Rejected` (`DuplicateName`) |
+| channels rule | the names that joined | `Joined`, `Listening` | `Rejected` (`UnknownChannel`) |
+| routes rule | the routes each joined component sends | `Joined`, `Listening` | `Rejected` (`MissingRoutes`) |
+| verdict | the first mistake | `Rejected` | nothing |
+| delivery | each emitter's queues; its own `closed` | `Accepted`, `Emitted`, `Closed` | `Linked`, `Sending`, `Sent`, `NotSent`, `Refused` |
+| lifecycle | nothing | `Linked`, `Stopping`, `Closed` | `Emitted`, for the Connector's three signals |
+| listeners | the started listeners | `Linked` | nothing |
+| ledger | sent and handled counts, one each per component, each on its own cache line; its own `stopping` | `Sending`, `NotSent`, `Handled`, `ListenerDied`, `Stopping` | `Quiet` |
+| phase | running, stopping or closed | `StopAsked`, `Quiet` | `Stopping`, `Closed` |
+| drain | nothing; one task per dead queue, started with `ListenerHandle::spawn` so that it also runs in browsers | `ListenerDied` | `Handled` |
+| report | nothing | `Refused`, `Unrouted` | nothing |
+
+Signals still stop the listeners: the built-in `Connector` receiver ends each listener on
+`disconnected`, as it does now. That part was already event-driven.
+
+### connect(), validate() and disconnect()
+
+```rust
+pub async fn connect<C: Connectable>(self, components: C) -> Result<(), WiringError> {
+    let components = /* the Connector first, then each of `components`, as states */;
+    let topology = Topology::new(&components);
+    topology.emit(Collected { components: &components }); // check
+    if let Some(mistake) = topology.verdict() {
+        return Err(mistake);
+    }
+    topology.emit(Accepted { components: &components }); // link, queue `connected`, start
+    topology.finished().await; // every listener, after `disconnected`
+    Ok(())
+}
+
+pub async fn validate(states: &[&dyn AnyState]) -> Result<(), WiringError> {
+    let topology = Topology::new(states);
+    topology.emit(Collected { components: states });
+    topology.verdict().map_or(Ok(()), Err)
+}
+
+pub async fn disconnect(&self) {
+    if let Some(topology) = self.emitter_core.topology() {
+        topology.emit(StopAsked);
+    }
+}
+```
+
+### What gets simpler
+
+- **The waiting loop and `Topology::changed` go.** Silence is checked inline, at the moments
+  that can cause it: `Handled` when its queue is empty, `NotSent`, `ListenerDied` and
+  `Stopping`. Nothing has to wake a waiter, so `Notify` and `wake()` go too.
+- **A dead listener's queue gets a plain loop.** Drain spawns a task that receives what is left
+  in the queue and emits `Handled` for each signal. Tokio's `recv()` on a closed queue returns
+  `None` only once no send is still under way: an unbounded send counts itself before it pushes,
+  and `Rx::recv` returns `None` only when `rx_closed && semaphore.is_idle()`. That is the case
+  `changed()` handles today with `poll_fn` and a borrowed waker. The two unit tests that cover it
+  move to drain.
+- **Five flags become one phase**, plus the two copies that rule 4 asks for:
+  - `lifecycle` goes, because the Connector is always the first component, so delivery knows
+    its signals by index;
+  - `connector_installed` and `StateCore::declared` go, because `into_state()` takes the
+    declared routes before it adds the built-in receiver, and the channels listened to after.
+- **Nothing locks at start.** A component's facts are fixed when `into_state()` runs. Its
+  emitter gets its link once, through a cell it shares with the generated wrapper. Its
+  listener's queue and dispatchers are taken out once. Nothing is awaited between `Collected`
+  and the listeners starting.
+- **`validate` loses its nested loops.** Each rule is a reaction to a single fact, with no
+  loop of its own. The only iteration left is the census announcing components and their
+  receivers, and that iteration makes no decisions.
+- **The three `eprintln!` sites become moments.** Report prints the same lines as today. The
+  [runtime error reporting](runtime-error-reporting.md) proposal would then add a reacting
+  module, not a new code path.
+
+What stays hard is the problem itself. The argument that silence is real now lives in the
+ledger and in the order of `Stopping`, and the dead queue lives in drain.
+
+### Each signal, before and after
+
+The atomic operations are the same, in the same order, and every call is static.
+
+- **Sending.** Today the emitter checks `closed` and `lifecycle`, adds the copies to its count,
+  sends each copy, and takes one back for a dead queue. After the change the emitter only emits
+  `Emitted`, and delivery does the same steps through `Sending`, `NotSent` or `Refused`.
+- **Handling.** Today the listener adds one to its count once the handlers return, and wakes the
+  Connector if its queue ran dry while stopping. After the change it emits `Handled`, and the
+  ledger counts and checks.
+
+The ledger keeps one count per component for sending and one for handling, in lists fixed when
+the topology is created. Components counting at the same time still never share a cache line.
+
+### Public changes (0.3.0)
+
+- **`AnyState`** gets four synchronous methods in place of eight async ones: the component's
+  facts, its queue, its link, and starting its listener. It no longer needs `async_trait`.
+- **`Facts`** is new, and public because `AnyState` returns it. It holds four things:
+  - the component's name;
+  - the routes it sends;
+  - the channels it listens to: everything its receivers take, the built-in receiver and any
+    generic ones included. Delivery wires by this, as `channels()` does in 0.2.0.
+  - the routes declared on each channel: only what was written for it. The rules check this, as
+    `declared_routes()` does in 0.2.0.
+
+  The two sets differ on purpose. portalcraft's Portal listens to every exportable channel
+  through generic receivers, but only what an application wrote on it is checked. One set would
+  break either its exports or its checks.
+- **`EmitterCore`** loses `connect`, because its queues now live in delivery. `broadcast` keeps
+  its signature.
+- **`StateCore`** loses `channels` and `declared_routes`. `spawn_listener` keeps its shape.
+- **`Topology`** stays the public, opaque handle. It now wraps the bus.
+- **[portalcraft-rs](https://github.com/invertedpoint/portalcraft-rs)** moves `StandIn` and
+  `PortalState` to the new `AnyState`, and its `Injector` takes a link instead of calling
+  `connect`.
+- **`wiring::validate`** keeps its signature, `async` included. It now emits `Collected` on a
+  topology of its own and reads the verdict, so it checks and never starts anything. The first
+  mistake it reports stays the one 0.2.0 reports.
+
+### What must hold
+
+Each row is a property 0.2.0 has, the place it lives after the change, and the test that checks
+it. Every row's test exists already, except the last.
+
+| Property | Where it lives after | Checked by |
+|---|---|---|
+| `connected` is first in every queue | `Linked`: lifecycle before listeners | `ordering.rs`; the unit test `lifecycle_signals_keep_their_place` |
+| `disconnected` is last, and comes after silence | `Closed` comes only from `Quiet`; delivery closes before lifecycle sends | `draining.rs`, `shutdown.rs` |
+| A broadcast is never half counted | `Sending` before the first copy | `lifecycle_signals_keep_their_place`, its pause hook now reacting to `Sent` |
+| What a handler emits is counted before its own signal | `Handled` after the handlers return | `draining.rs` |
+| A dead listener does not hold up shutdown | `ListenerDied`: ledger, then drain | `panics.rs`; the two dead-queue unit tests, moved to drain |
+| `disconnecting` comes once | phase | `disconnecting_comes_once` |
+| A rejected topology starts nothing | `connect()` emits `Accepted` only after a clean verdict | `a_rejected_topology_starts_nothing` |
+| The first mistake reported is the one 0.2.0 reports | census order, and `Listening`'s list (channels before routes) | new: one topology with two mistakes |
+
+### What to measure
+
+Measure before (0.2.0) and after, with the benchmark used for 0.2.0: an assembly line, a
+broadcast, a crowd sending to one component, and shutdown with ten components. Per-signal costs
+must stay within the run-to-run noise. Shutdown must not get slower.
+
+## Left to the builder
+
+- Module and file names. Those used above are working names.
+- Where a component's facts come from: from the dispatchers registered before the built-in
+  receiver, or from `DispatcherRegistration` carrying its routes, as `EmitterRegistration`
+  already does.
+- How a component's index reaches its emitter and its listener, as long as it stays inside the
+  opaque `Topology`.
+- Whether `Topology::new` stays public for tests.
+
+## Not in scope
+
+- Runtime error reporting itself. Report is where it would plug in.
+- Optional no-op handlers, transports, and backpressure.
+
+## Open questions
+
+- Rule 4 keeps the phase in three places: phase, the ledger's `stopping`, and delivery's
+  `closed`. Letting the ledger and delivery read the phase would make it one, at the price of
+  modules that can no longer be tested on moments alone.
+- Now that every rule runs anyway, should `connect()` report every mistake rather than the
+  first? The [runtime error reporting](runtime-error-reporting.md) proposal asks the same about
+  runtime failures.
