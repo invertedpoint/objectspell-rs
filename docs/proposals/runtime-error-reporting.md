@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed. Not scheduled. Breaking — would ship as 0.2.0.
+Proposed. Not scheduled. Breaking — would ship as 0.3.0 or later.
 
 ## Problem
 
