@@ -202,12 +202,30 @@ Validation runs two rules: names, then receivers. The receiver rule makes both i
 channel exists and that every route is handled, for one receiver before it goes on to the next.
 
 A rule that sees one fact at a time has to keep notes on the earlier ones. With every fact at hand,
-a rule is a plain function from facts to a mistake, or to none. The order that decides which mistake
+a rule is a plain function from facts to the mistakes it finds. The order that decides which mistake
 is reported first is then written in one function, instead of being spread over the census, the
 scheme's lists and the verdict. Three separate points on `Collected` would not do, and neither would
 three rules in a row: each would walk every receiver before the next one starts, and the first
 mistake reported would no longer be the one 0.2.0 reports. It is still the one model, because the
 model says how points talk to each other, not how a point does its own job.
+
+**How many mistakes to report.** Validation has every fact at hand, so it could report every mistake
+as easily as the first. Two options were weighed:
+
+- *Every mistake.* Users fix them all in one go, instead of one per run.
+- *Only the first,* as 0.2.0 does.
+
+Only the first was chosen for 0.3.0, for two reasons:
+
+- The rebuild promises no change in behaviour. "The same first mistake as 0.2.0" is one of the
+  checks that prove it.
+- A list changes `WiringError` or `connect()`'s error type, and portalcraft's tests match on
+  `WiringError::MissingRoutes`. [Runtime error reporting](runtime-error-reporting.md) changes that
+  error type anyway, so the list belongs there: users then meet one break instead of two.
+
+Each rule still returns every mistake it finds, which makes the later change small. Validation keeps
+the first: the first name mistake, or else the first receiver mistake. The two lists are never
+sorted or merged.
 
 Two more options were dropped early: an async core, and building on objectspell's own signals.
 Either would need wiring and shutdown-by-silence before it could work, and those are exactly
@@ -704,6 +722,7 @@ marked *new* needs a test written. Two rows describe a race that no test catches
 | `connect()`'s future is `Send` | `AnyState: Send + Sync`, `Sync` cells, and no std guard held across an await | *new*, at compile time: a test passes `Connector::new().connect(…)` to `fn assert_send<T: Send>(_: T)` |
 | A rejected topology starts nothing | `connect()` triggers `Accepted` only after a clean verdict | `a_rejected_topology_starts_nothing` |
 | The first mistake reported is the one 0.2.0 reports | validation's two rules, in order: names, then receivers, with both checks made for each receiver | *new*, four cases: a duplicate name beats a receiver mistake; an earlier component beats a later one; on one component, channel `A` beats channel `B`; an earlier component's `MissingRoutes` beats a later one's `UnknownChannel` |
+| Each rule returns every mistake it finds, in order | validation's two rules | *new*: one test of each rule's whole list. Nothing else reads past the first mistake, so the rest could go wrong unnoticed |
 
 Two kinds of test were weighed for the race in "Silence is never missed", and neither is worth
 having:
@@ -781,29 +800,7 @@ can't show that there is none.
 
 - Runtime error reporting itself. Report is where it would plug in. It must not call a user's hook
   from there, because of rule 10. As proposed it doesn't: errors come back from `connect()`.
+- Reporting every wiring mistake. That comes with runtime error reporting.
 - portalcraft's own points, moments and scheme. Its next version is built on omicron, in a
   proposal of its own in portalcraft-rs; this one makes omicron ready for it.
 - Optional no-op handlers, transports, and backpressure.
-
-## Open questions
-
-- Validation has every fact at hand, so it could report every mistake as easily as the first.
-  Should `connect()` do so? The [runtime error reporting](runtime-error-reporting.md) proposal
-  asks the same about runtime failures.
-
-  Recommended: report only the first in 0.3.0. Write each rule to return every mistake it finds,
-  and have validation keep the first: the first name mistake, or else the first receiver mistake.
-  The two lists are never sorted or merged. Give each rule one test of its whole list, because
-  nothing else would read past the first mistake, and the rest could go wrong unnoticed. The
-  reasons:
-  - The rebuild promises no change in behaviour. "The same first mistake as 0.2.0" is one of the
-    checks that prove it.
-  - A list changes `WiringError` or `connect()`'s error type, and portalcraft's tests match on
-    `WiringError::MissingRoutes`.
-  - "Every mistake" can't be literal. After a duplicate name, the receiver rule reads a map that
-    has lost one of the pair, so its answers are wrong. An honest "all" is all the name
-    mistakes, or else all the receiver mistakes. So the release that lists them stops after the
-    names if any of those is wrong.
-  - Runtime error reporting changes `connect()`'s error type anyway. Listing every wiring mistake
-    in that same release costs users one break instead of two. Rules that already return every
-    mistake make that a small change.

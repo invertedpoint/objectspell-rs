@@ -43,9 +43,9 @@ Give the listener a return path, and let `connect()` collect what comes back.
    component, and covers an unknown channel, an unhandled route, an argument that could not be
    read, and a listener that panicked.
 
-3. **`connect()` returns every failure.** `Result<(), Error>` where `Error` is either a
-   `WiringError` as today or a `Vec<RuntimeError>` — usually empty or a single entry, but honest
-   when two components fail for related reasons.
+3. **`connect()` returns every failure.** `Result<(), Error>` where `Error` is either the wiring
+   mistakes (see "Every wiring mistake") or a `Vec<RuntimeError>` — usually empty or a single
+   entry, but honest when two components fail for related reasons.
 
 4. **A failing listener winds the topology down.** Collecting errors is not enough on its own: if
    one listener stops and nothing calls `disconnect()`, `connect()` still waits on the others and
@@ -67,6 +67,23 @@ because the misspelling is not among the ones declared.
 
 Worth doing in the same change — it shrinks what can still go wrong at run time — but it stands on
 its own.
+
+## Every wiring mistake
+
+Today `connect()` reports only the first wiring mistake, so a user with three fixes one per run. It
+should report them all. That changes the error type, and so does this proposal, so both belong in
+one release: users adapt once, not twice.
+
+The [event-driven internals](event-driven-internals.md) proposal prepares for it. Its two validation
+rules, names and then receivers, each return every mistake they find, and validation passes on only
+the first. Once that is built, what is left is to pass on the list:
+
+- **All the name mistakes, or else all the receiver mistakes.** Never both. After a duplicate name,
+  the receiver rule reads a map that has lost one of the pair, so its answers would be wrong. The
+  user fixes the names first, and the next run reports the rest.
+- **In the order the rules find them,** so the first mistake in the list is the one reported today.
+- **Code that matches on one `WiringError` has to change.** portalcraft's tests do, on
+  `WiringError::MissingRoutes`. `wiring::validate` returns the same list as `connect()`.
 
 ## Not in scope
 
