@@ -89,6 +89,8 @@ pub mod emitter;
 pub mod encoding;
 /// Running a listener on this target's executor.
 pub mod listener;
+/// The core that objectspell's internals are built on: two traits for points and schemes.
+pub mod omicron;
 /// The receiving half of a component.
 pub mod receiver;
 /// What travels between components.
