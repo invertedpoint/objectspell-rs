@@ -165,10 +165,27 @@ async fn a_handler_that_panics_on_disconnected_does_not_keep_connect_from_return
     );
 }
 
-/// The runtime is dropped while this thread unwinds, and it drops every listener with it. A second
-/// panic in there would abort the process and hide the user's own message.
+thread_local! {
+    /// Panics raised on this thread since the test began, counted by the hook below.
+    static PANICS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The runtime is dropped while this thread unwinds, and it drops every listener with it. Tokio
+/// catches a panic raised while it drops a task, so a second one would not abort the process
+/// here, but the user would see it on top of their own. So the test counts the panics on its own
+/// thread, and wants exactly one: the user's.
 #[test]
 fn a_failed_assertion_while_a_topology_runs_is_reported_and_does_not_abort() {
+    // The hook is global to the process, and the other tests here panic on threads of their own
+    // at the same time, so each thread counts for itself. The previous hook still runs, so that
+    // nothing is hidden.
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        PANICS.with(|count| count.set(count.get() + 1));
+        previous(info);
+    }));
+    PANICS.with(|count| count.set(0));
+
     let outcome = std::panic::catch_unwind(|| {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -197,5 +214,10 @@ fn a_failed_assertion_while_a_topology_runs_is_reported_and_does_not_abort() {
     assert_eq!(
         payload.downcast_ref::<&str>(),
         Some(&"the user's own assertion")
+    );
+    assert_eq!(
+        PANICS.with(|count| count.get()),
+        1,
+        "only the user's own panic was raised on this thread"
     );
 }

@@ -171,22 +171,28 @@ impl Pong for Ping {
     }
 }
 
+/// `Starter` comes first, so that the sends of `connected` to the three others are still to come
+/// when it answers on another worker. A component that is sent `connected` only after `started`
+/// could already be in flight would lose that race, and it is run many times because the race is
+/// short.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn every_components_first_signal_is_connected() {
-    let go = Arc::new(Notify::new());
-    let (first, second, third) = (log(), log(), log());
+    for _ in 0..200 {
+        let go = Arc::new(Notify::new());
+        let (first, second, third) = (log(), log(), log());
 
-    go.notify_one();
-    run(Connector::new().connect((
-        First::init(first.clone()),
-        Starter::init(go),
-        Second::init(second.clone()),
-        Third::init(third.clone()),
-    )))
-    .await;
+        go.notify_one();
+        run(Connector::new().connect((
+            Starter::init(go),
+            First::init(first.clone()),
+            Second::init(second.clone()),
+            Third::init(third.clone()),
+        )))
+        .await;
 
-    for log in [&first, &second, &third] {
-        assert_eq!(entries(log), ["connected", "started", "disconnected"]);
+        for log in [&first, &second, &third] {
+            assert_eq!(entries(log), ["connected", "started", "disconnected"]);
+        }
     }
 }
 

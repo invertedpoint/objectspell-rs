@@ -60,8 +60,8 @@ impl Connector for HalfConnector {
     // `disconnected` is missing.
 }
 
-/// Receives on two channels that nothing connected emits on, named so that alphabetical order
-/// (`Absent`, then `Zebra`) differs from the order they are written in.
+/// Receives on three channels that nothing connected emits on. Alphabetical order is `Absent`,
+/// `Middle`, `Zebra`; neither the order they are written in nor its reverse starts with `Absent`.
 #[objectspell::state]
 pub struct Lost {}
 
@@ -73,6 +73,11 @@ impl Zebra for Lost {
 #[objectspell::receiver]
 impl Absent for Lost {
     async fn gone(&self) {}
+}
+
+#[objectspell::receiver]
+impl Middle for Lost {
+    async fn between(&self) {}
 }
 
 /// Receives on a channel that does not exist, and on `Source` without handling `second`. The
