@@ -60,6 +60,36 @@ impl Connector for HalfConnector {
     // `disconnected` is missing.
 }
 
+/// Receives on two channels that nothing connected emits on, named so that alphabetical order
+/// (`Absent`, then `Zebra`) differs from the order they are written in.
+#[objectspell::state]
+pub struct Lost {}
+
+#[objectspell::receiver]
+impl Zebra for Lost {
+    async fn stripe(&self) {}
+}
+
+#[objectspell::receiver]
+impl Absent for Lost {
+    async fn gone(&self) {}
+}
+
+/// Receives on a channel that does not exist, and on `Source` without handling `second`. The
+/// missing route is on the channel that sorts first.
+#[objectspell::state]
+pub struct Confused {}
+
+#[objectspell::receiver]
+impl Zebra for Confused {
+    async fn stripe(&self) {}
+}
+
+#[objectspell::receiver]
+impl Source for Confused {
+    async fn first(&self) {}
+}
+
 #[tokio::test]
 async fn a_correct_topology_validates() {
     let source = Source::default().into_state();
@@ -170,5 +200,75 @@ async fn a_rejected_topology_starts_nothing() {
     assert!(matches!(
         result.unwrap_err(),
         WiringError::MissingRoutes { .. }
+    ));
+}
+
+/// Which mistake `validate` reports when there are several: these pin the order 0.2.0 checks in.
+#[tokio::test]
+async fn a_duplicate_name_is_reported_before_a_receiver_mistake() {
+    let sink = PartialSink::default().into_state();
+    let first = Source::default().into_state();
+    let second = Source::default().into_state();
+
+    let states: Vec<&dyn AnyState> = vec![sink.as_ref(), first.as_ref(), second.as_ref()];
+    let error = validate(&states).await.unwrap_err();
+
+    assert!(matches!(error, WiringError::DuplicateName { ref name } if name == "Source"));
+}
+
+#[tokio::test]
+async fn an_earlier_components_mistake_is_reported_first() {
+    let source = Source::default().into_state();
+    let typo = TypoSink::default().into_state();
+    let partial = PartialSink::default().into_state();
+
+    let states: Vec<&dyn AnyState> = vec![source.as_ref(), typo.as_ref(), partial.as_ref()];
+    let error = validate(&states).await.unwrap_err();
+
+    assert!(matches!(
+        error,
+        WiringError::UnknownChannel { ref component, .. } if component == "TypoSink"
+    ));
+}
+
+#[tokio::test]
+async fn a_components_channels_are_checked_in_alphabetical_order() {
+    let source = Source::default().into_state();
+    let lost = Lost::default().into_state();
+
+    let states: Vec<&dyn AnyState> = vec![source.as_ref(), lost.as_ref()];
+    let error = validate(&states).await.unwrap_err();
+
+    assert!(matches!(
+        error,
+        WiringError::UnknownChannel { ref component, ref channel, .. }
+            if component == "Lost" && channel == "Absent"
+    ));
+}
+
+#[tokio::test]
+async fn both_checks_are_made_for_one_receiver_before_the_next() {
+    let source = Source::default().into_state();
+    let partial = PartialSink::default().into_state();
+    let typo = TypoSink::default().into_state();
+
+    let states: Vec<&dyn AnyState> = vec![source.as_ref(), partial.as_ref(), typo.as_ref()];
+    let error = validate(&states).await.unwrap_err();
+
+    assert!(matches!(
+        error,
+        WiringError::MissingRoutes { ref component, .. } if component == "PartialSink"
+    ));
+
+    let source = Source::default().into_state();
+    let confused = Confused::default().into_state();
+
+    let states: Vec<&dyn AnyState> = vec![source.as_ref(), confused.as_ref()];
+    let error = validate(&states).await.unwrap_err();
+
+    assert!(matches!(
+        error,
+        WiringError::MissingRoutes { ref component, ref channel, .. }
+            if component == "Confused" && channel == "Source"
     ));
 }

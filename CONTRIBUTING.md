@@ -56,6 +56,10 @@ it is:
 | `ordering.rs` | work queued before shutdown | one |
 | `draining.rs` | work in progress and `disconnecting` emits are finished | one |
 | `panics.rs` | a panicking handler does not keep the topology from ending | one |
+| `running.rs` | when components start, how long they live, a dropped `connect()` | one |
+| `unwinding.rs` | a handler that panics while closing, a failing test while a topology runs | one |
+| `waiting.rs` | what `connect()` waits for | none |
+| `reports.rs` | the lines written to stderr, checked by running the test again | one |
 | `validation.rs` | the three wiring errors | none, though it does call `connect()` |
 | `macros.rs` | what the macros generate | none |
 | `lints.rs` | the macros emit nothing undocumented | none |
