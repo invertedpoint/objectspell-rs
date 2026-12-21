@@ -82,7 +82,7 @@
 //! 2. **Synchronous and depth-first.** A moment triggered inside a reaction is handled completely
 //!    before the next point in the outer list runs.
 //! 3. **The scheme is the only wiring.** The order of a list is the order of the reactions, and
-//!    the order that makes shutdown correct is written there.
+//!    any order your library depends on, such as the steps of a shutdown, is written there.
 //! 4. **No reading across points.** A point keeps its own copy of what it needs, learned from
 //!    moments. Then each point can be tested by feeding it moments.
 //! 5. **No lock that a reaction may take is held while triggering.** A nested reaction may need
@@ -95,8 +95,9 @@
 //!    panic. A panic that leaves a destructor during unwinding aborts the process. (If something
 //!    in between catches the panic, the process lives.) So such reactions take their locks with
 //!    `unwrap_or_else(PoisonError::into_inner)`, never `unwrap()`: the earlier panic may have
-//!    poisoned them. Only native builds unwind: on targets with `panic = "abort"`, such as
-//!    browsers, the first panic aborts.
+//!    poisoned them. Not every build unwinds: with `panic = "abort"`, the default on
+//!    `wasm32-unknown-unknown` and `wasm32-wasip1` and a profile setting elsewhere, the first
+//!    panic aborts.
 //! 8. **Loops must end.** A moment that leads back to itself recurses until something stops it,
 //!    and a loop that nothing stops overflows the stack. The point that ends a loop records its
 //!    state before it triggers (rule 6), so the moment that comes back finds nothing to do. A
@@ -109,18 +110,19 @@
 //!
 //! **A borrowed moment takes `'_` in an impl, and `for<'a>` in a bound.** In an impl header, write
 //! `On<Passed<'_>, S>`, and `&Passed<'_>` in the method below it. Leaving it out of the header is
-//! an error (E0726). Leaving it out of the method compiles, but the `rust_2018_idioms` lints warn,
-//! and other libraries will copy these docs. In a bound, `'_` is not allowed (E0637). A lifetime
-//! on the impl fails as soon as the borrow is shorter than that lifetime: with E0597 for a local
-//! variable, and with an error that has no code ("lifetime may not live long enough") for a
-//! borrow of the moment the reaction was lent. The form that works reads "for any borrow, however
-//! short": write the bound as `S: for<'a> Trigger<Passed<'a>>`.
+//! an error (E0726). Leaving it out of the method compiles without a warning by default, but write
+//! it anyway: it shows that the moment borrows. (The `rust_2018_idioms` lints warn about it.) In a
+//! bound, `'_` is not allowed (E0637). A lifetime on the impl fails as soon as the borrow is
+//! shorter than that lifetime: with E0597 for a local variable, and with an error that has no code
+//! ("lifetime may not live long enough") for a borrow of the moment the reaction was lent. The
+//! form that works reads "for any borrow, however short":
+//! write the bound as `S: for<'a> Trigger<Passed<'a>>`.
 //!
 //! **`S` stays `Sized`.** A point is tested with a small recording scheme, which can record several
-//! moments, where a `dyn Trigger<M>` names only one. If a library wants `dyn` later, adding `?Sized`
-//! to `On`'s `S` loosens a bound and breaks no impl. It isn't enough on its own: each point that
-//! should take a `dyn` scheme also adds `S: ?Sized` to its own impl, or the compiler reports
-//! that the size of `dyn Trigger<M>` cannot be known (E0277).
+//! moments, where a `dyn Trigger<M>` names only one. If `dyn` schemes are wanted later, `On` would
+//! have to change first, in objectspell: adding `?Sized` to its `S` loosens a bound and breaks no
+//! impl. Only then could a point add `S: ?Sized` to its own impl. Doing only that half today fails
+//! with E0277 on `S`, and passing a `dyn Trigger<M>` to a point without it fails the same way.
 //!
 //! **A scheme is a concrete type.** A scheme that names its points by type has `Trigger` impls
 //! that hold without conditions. A scheme that is generic over its points sends the compiler in
@@ -129,7 +131,9 @@
 //! # What the first line doesn't name does not compile
 //!
 //! A point's first line lists the moments it may trigger. Triggering any other moment is an
-//! error: the compiler says that `trigger` is not found for `&S` (E0599).
+//! error. If the first line names no moment, `trigger` isn't found for `&S` (E0599), as below. If
+//! it names one, the types don't match (E0308). If it names several, `S` doesn't implement
+//! `Trigger` for that moment (E0277).
 //!
 //! ```compile_fail
 //! use objectspell::omicron::{On, Trigger};
