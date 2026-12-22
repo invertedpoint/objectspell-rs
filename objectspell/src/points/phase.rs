@@ -68,7 +68,6 @@ impl<S: Trigger<Closed>> On<Quiet, S> for Phase {
 mod tests {
     use std::cell::Cell;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Barrier;
     use std::time::Duration;
 
     use tokio::time::timeout;
@@ -138,11 +137,16 @@ mod tests {
         for _ in 0..200 {
             let (phase, scheme) = (Phase::new(), Counting(AtomicUsize::new(0)));
             phase.on(&StopAsked, &scheme);
-            let barrier = Barrier::new(2);
+            // A spin start: `Barrier` releases its threads unevenly, and the first would finish
+            // before the second woke.
+            let ready = AtomicUsize::new(0);
             std::thread::scope(|scope| {
                 for _ in 0..2 {
                     scope.spawn(|| {
-                        barrier.wait();
+                        ready.fetch_add(1, Ordering::SeqCst);
+                        while ready.load(Ordering::SeqCst) < 2 {
+                            std::hint::spin_loop();
+                        }
                         phase.on(&Quiet, &scheme);
                     });
                 }
