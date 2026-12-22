@@ -89,8 +89,11 @@ pub mod emitter;
 pub mod encoding;
 /// Running a listener on this target's executor.
 pub mod listener;
+#[allow(dead_code)]
+mod moments;
 /// The core that objectspell's internals are built on: two traits for points and schemes.
 pub mod omicron;
+#[allow(dead_code)]
 mod points;
 /// The receiving half of a component.
 pub mod receiver;
