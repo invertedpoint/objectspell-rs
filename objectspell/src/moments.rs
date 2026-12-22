@@ -40,3 +40,41 @@ pub(crate) struct Quiet;
 
 /// The topology has closed. Triggered once.
 pub(crate) struct Closed;
+
+/// A component emitted a signal.
+pub(crate) struct Emitted {
+    /// The emitting component.
+    pub(crate) from: usize,
+    /// The signal.
+    pub(crate) signal: Signal,
+}
+
+/// One copy of a signal was queued.
+pub(crate) struct Sent<'a> {
+    /// The signal that was queued.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) signal: &'a Signal,
+}
+
+/// A signal was emitted after the topology closed, and was not delivered.
+pub(crate) struct Refused<'a> {
+    /// The refused signal.
+    pub(crate) signal: &'a Signal,
+}
+
+/// What a listener lacked for a signal.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Missing {
+    /// No receiver listens to the signal's channel.
+    Channel,
+    /// A receiver listens to the channel but has no handler for the route.
+    Route,
+}
+
+/// A signal that reached a listener with nothing to handle it.
+pub(crate) struct Unrouted<'a> {
+    /// The signal.
+    pub(crate) signal: &'a Signal,
+    /// What was missing.
+    pub(crate) missing: Missing,
+}
