@@ -258,18 +258,23 @@ pub fn state(_attr: TokenStream, item: TokenStream) -> TokenStream {
                 let arc_any = std::sync::Arc::clone(&arc_self) as std::sync::Arc<dyn std::any::Any + Send + Sync>;
                 let target_id = std::any::TypeId::of::<#name>();
 
-                if let Ok(mut lock) = arc_self.try_lock() {
+                let facts = if let Ok(mut lock) = arc_self.try_lock() {
                     for reg in objectspell::inventory::iter::<objectspell::DispatcherRegistration> {
                         if (reg.target_type)() == target_id {
                             (reg.register)(&mut lock.state_core, std::sync::Arc::clone(&arc_any));
                         }
                     }
                     // After the hand-written receivers, so that on a shared route theirs runs first.
+                    let mut facts = objectspell::Facts::new(lock.emitter_core.channel_name.clone());
+                    facts.routes = objectspell::emitter_routes_of(target_id);
+                    facts.declared = lock.state_core.routes();
                     lock.state_core.install_connector_receiver();
+                    facts.channels = lock.state_core.routes().into_keys().collect();
+                    facts
                 } else {
                     panic!("newly created state cannot already be locked");
-                }
-                Box::new(#wrapper_name { inner: arc_self })
+                };
+                Box::new(#wrapper_name { inner: arc_self, facts })
             }
         }
 
@@ -291,7 +296,8 @@ pub fn state(_attr: TokenStream, item: TokenStream) -> TokenStream {
 
         #[doc(hidden)]
         pub struct #wrapper_name {
-            pub inner: std::sync::Arc<objectspell::tokio::sync::Mutex<#name>>
+            pub inner: std::sync::Arc<objectspell::tokio::sync::Mutex<#name>>,
+            facts: objectspell::Facts,
         }
 
         #[objectspell::async_trait]
@@ -303,19 +309,8 @@ pub fn state(_attr: TokenStream, item: TokenStream) -> TokenStream {
                 let lock = self.inner.lock().await;
                 Some(lock.state_core.sender())
             }
-            async fn channels(&self) -> Vec<String> {
-                let lock = self.inner.lock().await;
-                lock.state_core.channels()
-            }
-            async fn emitter_name(&self) -> String {
-                let lock = self.inner.lock().await;
-                lock.emitter_core.channel_name.clone()
-            }
-            async fn emitter_routes(&self) -> Vec<&'static str> {
-                objectspell::emitter_routes_of(std::any::TypeId::of::<#name>())
-            }
-            async fn declared_routes(&self) -> std::collections::HashMap<String, std::collections::BTreeSet<String>> {
-                self.inner.lock().await.state_core.declared_routes().clone()
+            fn facts(&self) -> &objectspell::Facts {
+                &self.facts
             }
             async fn broadcast(&self, signal: objectspell::Signal) {
                 let lock = self.inner.lock().await;

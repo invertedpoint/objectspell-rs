@@ -1,8 +1,36 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::listener::ListenerHandle;
 use crate::signal::Signal;
 use crate::topology::Topology;
+
+/// What the library needs to know about a component. Fixed once the component is made.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct Facts {
+    /// The component's name, which is the channel its signals travel on.
+    pub name: String,
+    /// The signals it sends.
+    pub routes: Vec<&'static str>,
+    /// The channels it listens to: everything its receivers take, the built-in Connector receiver and
+    /// any generic ones included. Wiring goes by this. A listening component without `Connector` here
+    /// never hears `disconnected`, and `connect()` waits for it forever.
+    pub channels: BTreeSet<String>,
+    /// What was written for it: channel to routes. Only this is checked.
+    pub declared: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl Facts {
+    /// Facts for a component of this name: it sends nothing and listens to nothing yet.
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            routes: Vec::new(),
+            channels: BTreeSet::new(),
+            declared: BTreeMap::new(),
+        }
+    }
+}
 
 /// Trait to allow abstracting over typed States in the Connector.
 /// `#[objectspell::state]` implements this on a generated wrapper around `Arc<Mutex<T>>`.
@@ -24,17 +52,8 @@ pub trait AnyState: Send + Sync {
     /// match: the topology can end early, or never end.
     async fn sender(&self) -> Option<tokio::sync::mpsc::UnboundedSender<Signal>>;
 
-    /// The channels this state is listening to.
-    async fn channels(&self) -> Vec<String>;
-
-    /// The name of the channel this state's emitter broadcasts as.
-    async fn emitter_name(&self) -> String;
-
-    /// The routes this component declares it sends.
-    async fn emitter_routes(&self) -> Vec<&'static str>;
-
-    /// The receivers this component declares, as the user wrote them: channel to routes.
-    async fn declared_routes(&self) -> HashMap<String, BTreeSet<String>>;
+    /// What the library needs to know about this component. Fixed once the component is made.
+    fn facts(&self) -> &Facts;
 
     /// Broadcast a signal from this state's emitter to all connected receivers.
     async fn broadcast(&self, signal: Signal);

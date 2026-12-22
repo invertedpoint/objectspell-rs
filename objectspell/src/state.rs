@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -158,7 +158,6 @@ pub struct StateCore {
     rx: Option<mpsc::UnboundedReceiver<Signal>>,
     tx: mpsc::UnboundedSender<Signal>,
     dispatchers: Dispatchers,
-    declared: HashMap<String, BTreeSet<String>>,
     is_stopped: Arc<AtomicBool>,
     connector_installed: bool,
 }
@@ -171,7 +170,6 @@ impl StateCore {
             rx: Some(rx),
             tx,
             dispatchers: Dispatchers::new(),
-            declared: HashMap::new(),
             is_stopped: Arc::new(AtomicBool::new(false)),
             connector_installed: false,
         }
@@ -190,15 +188,6 @@ impl StateCore {
         let channel = dispatcher.channel().to_string();
         let route = dispatcher.route().to_string();
 
-        // Only what the user wrote. `install_connector_receiver` sets the flag before it
-        // registers either built-in, so those are excluded here.
-        if !self.connector_installed {
-            self.declared
-                .entry(channel.clone())
-                .or_default()
-                .insert(route.clone());
-        }
-
         self.dispatchers
             .entry(channel)
             .or_default()
@@ -207,17 +196,16 @@ impl StateCore {
             .push(dispatcher);
     }
 
-    /// What channels does this state listen to?
-    pub fn channels(&self) -> Vec<String> {
-        self.dispatchers.keys().cloned().collect()
-    }
-
-    /// The receivers this component declares, as the user wrote them: channel to routes.
+    /// What is registered so far: channel to routes.
     ///
-    /// Unlike `channels()`, this excludes the built-in Connector receiver, so it reports what
-    /// was actually written rather than what was injected.
-    pub fn declared_routes(&self) -> &HashMap<String, BTreeSet<String>> {
-        &self.declared
+    /// Read before [`install_connector_receiver`](StateCore::install_connector_receiver), it
+    /// gives only what was written for the component. Read after, it also holds the built-in
+    /// Connector receiver, so its keys are the channels the component listens to.
+    pub fn routes(&self) -> BTreeMap<String, BTreeSet<String>> {
+        self.dispatchers
+            .iter()
+            .map(|(channel, routes)| (channel.clone(), routes.keys().cloned().collect()))
+            .collect()
     }
 
     /// Give this State the built-in Connector receiver: `connected` and `disconnecting` do
@@ -351,7 +339,7 @@ mod tests {
         let mut core = StateCore::new();
         core.install_connector_receiver();
 
-        assert!(core.channels().is_empty());
+        assert!(core.routes().is_empty());
         assert!(core.spawn_listener(&Topology::new()).is_none());
     }
 

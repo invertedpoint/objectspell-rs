@@ -103,7 +103,7 @@ impl Connector {
         let mut receiver_info = Vec::new();
         for state in states_slice {
             if let Some(tx) = state.sender().await {
-                let channels = state.channels().await;
+                let channels = &state.facts().channels;
                 receiver_info.push((tx, channels));
             }
         }
@@ -111,9 +111,9 @@ impl Connector {
         // 2. Wire all senders to all compatible emitters, as one topology
         let topology = crate::Topology::new();
         for state in states_slice {
-            let emitter_name = state.emitter_name().await;
+            let emitter_name = &state.facts().name;
             for (tx, channels) in &receiver_info {
-                if channels.contains(&emitter_name) {
+                if channels.contains(emitter_name) {
                     state.connect_receiver(tx.clone(), &topology).await;
                 }
             }
@@ -121,7 +121,7 @@ impl Connector {
 
         // 3. Trigger "connected" lifecycle event on the Connector. It is queued before any
         // listener starts, so it is first in every queue.
-        let channel = connector.emitter_name().await;
+        let channel = connector.facts().name.clone();
         connector
             .broadcast(crate::Signal::new(channel.clone(), "connected"))
             .await;

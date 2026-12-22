@@ -91,6 +91,7 @@ pub mod encoding;
 pub mod listener;
 /// The core that objectspell's internals are built on: two traits for points and schemes.
 pub mod omicron;
+mod points;
 /// The receiving half of a component.
 pub mod receiver;
 /// What travels between components.
@@ -105,7 +106,7 @@ pub mod wiring;
 extern crate self as objectspell;
 
 // Re-export core types
-pub use any_state::AnyState;
+pub use any_state::{AnyState, Facts};
 pub use emitter::EmitterCore;
 pub use listener::ListenerHandle;
 pub use receiver::SignalDispatcher;
