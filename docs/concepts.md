@@ -91,7 +91,7 @@ Take `self.something_happened("OK Computer".to_string()).await` inside `X`:
 1. `X` broadcasts a signal carrying the **channel** `"X"` (the sending component's type name),
    the **route** `"something_happened"` (the method name), and the message
    `{"message": "OK Computer"}`.
-2. Every component with a receiver named `X` gets a copy in its queue.
+2. Every component with a receiver named `X` gets it in its queue.
 3. Each of those takes it off the queue and calls the handler registered at that channel and
    route.
 

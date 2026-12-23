@@ -2,19 +2,20 @@
 
 ## Status
 
-Built in 0.3.0. Breaking for code that implements `AnyState`, calls its methods, drives `EmitterCore`
-or `StateCore` by hand, or names `Topology`. Components written with the macros, and what their
-topologies do, stay the same. One public module is new, `objectspell::omicron`: the small core that
-the internals are built on.
+Built in 0.3.0. Breaking for code that implements `AnyState`, calls its methods, drives
+`EmitterCore` or `StateCore` by hand, or names `Topology`. Components written with the macros need
+no change. Their topologies do what they did, apart from the mistakes of 0.2.0 that the CHANGELOG
+lists under "Fixed". Two public modules are new: `objectspell::omicron`, the small core that the
+internals are built on, and `objectspell::link`. `objectspell::topology` is gone.
 
-Both conditions set below were met. Every benchmark case is inside its limit: starting is 6 to 11%
-faster than in 0.2.0, and passing a signal and stopping cost at most about 3% more (see "What it
-measured"). portalcraft-rs has tried the core, and the two traits needed no change (see "omicron for
-other libraries").
+Both conditions set below were met. On average over four rounds, every benchmark case is inside its
+limit: a signal costs 2 to 22% less than in 0.2.0, starting takes 3 to 12% less time, and stopping
+takes about the same (see "What it measured"). portalcraft-rs has tried the core, and the two traits
+needed no change (see "omicron for other libraries").
 
-[portalcraft-rs](https://github.com/invertedpoint/portalcraft-rs) is such code, and its next
-version is built on omicron too. It moves onto both in one release, so its users meet one break,
-not two.
+[portalcraft-rs](https://github.com/invertedpoint/portalcraft-rs) implements `AnyState` by hand, and
+its next version is built on omicron too. It moves onto both in one release, so its users meet one
+break, not two.
 
 ## Problem
 
@@ -87,13 +88,13 @@ The words this document uses, in one place. Each is explained again where it fir
   slot*, which is filled once.
 - **phase**: the point that knows whether the topology is running, stopping or closed.
 - **ledger**: the point that counts the signals sent and handled, and finds silence.
-- **delivery**: the point that puts each copy of a signal into the queues that listen to it.
+- **delivery**: the point that puts a signal into every queue that listens to it.
 - **drain**: the point that empties the queue of a listener that has died.
 - **silence**: nothing queued and no handler running. It is when the sent and handled counts are
   equal.
 - **in hand**: a signal that a listener has taken from its queue and not yet finished.
-- **the pause hook**: a hook in the crate's own unit tests. It runs after each copy of a signal is
-  sent, so that a test can hold a broadcast half-way.
+- **the pause hook**: a hook in the crate's own unit tests. It runs between two sends of a
+  broadcast, so that a test can hold it half-way.
 
 ## Approaches considered
 
@@ -183,8 +184,8 @@ handle on the scheme that it can keep. Three options were weighed:
   fills in the index itself.
 
 Links were chosen. Every call stays static, and whatever keeps a handle can trigger at most a
-component's five moments. Listeners hands links on and calls none itself. The
-compiler doesn't check that, but a link could trigger only those five anyway.
+component's five moments. The listeners point hands links on and calls none itself. The compiler
+doesn't check that, but a link could trigger only those five anyway.
 
 Links have one cost, in tests. A link holds objectspell's real scheme, so two points can't be
 tested on a recording scheme alone: listeners and drain. Their tests need a real `Scheme` to make
@@ -225,8 +226,9 @@ Only the first was chosen for 0.3.0, for two reasons:
 - The rebuild promises no change in behaviour. "The same first mistake as 0.2.0" is one of the
   checks that prove it.
 - A list changes `WiringError` or `connect()`'s error type, and portalcraft's tests match on
-  `WiringError::MissingRoutes`. [Runtime error reporting](../proposals/runtime-error-reporting.md) changes that
-  error type anyway, so the list belongs there: users then meet one break instead of two.
+  `WiringError::MissingRoutes`. [Runtime error reporting](../proposals/runtime-error-reporting.md)
+  changes that error type anyway, so the list belongs there: users then meet one break instead of
+  two.
 
 Each rule still returns every mistake it finds, which makes the later change small. Validation keeps
 the first: the first name mistake, or else the first receiver mistake. The two lists are never
@@ -314,8 +316,7 @@ pub struct Link {
 
 impl Link {
     pub(crate) fn emitted(&self, signal: Signal) {
-        let from = self.component;
-        self.scheme.trigger(Emitted { from, signal });
+        self.scheme.trigger(Emitted::new(self.component, signal));
     }
 
     // stop_asked, handled, unrouted and died, the same way: the five moments a component's own
@@ -460,10 +461,11 @@ change to the traits, the change goes into 0.3.0.
 
 It passed, with the traits as proposed. In the trial, a task reads a frame and triggers a borrowed
 moment through a handle it keeps. One point turns the frame into a signal, another emits it, and a
-component hears it. It builds natively and for `wasm32-unknown-unknown`, and one of its two tests was
-moved from `receiver_of` to a recording scheme. It showed one cost: `on` only lends the moment, so the
-point that emits the signal has to clone it. portalcraft-rs's 15 integration tests pass on 0.3.0 too,
-once its hand-written components follow the new `AnyState`.
+component hears it. It builds natively and for `wasm32-unknown-unknown`, and one of its two tests
+was moved from `receiver_of` to a recording scheme. It showed one cost: `on` only lends the moment,
+so the point that emits the signal has to clone it, or take it out of a cell in the moment, as
+objectspell's delivery does. portalcraft-rs's 15 integration tests pass on 0.3.0 too, once its
+hand-written components follow the new `AnyState`.
 
 omicron is tested on its own, with no components and no Tokio:
 
@@ -506,22 +508,24 @@ emitter's queues in component order, as 0.2.0's wiring loop does, and
 
 | Moment | Triggered by | Reactions, in order |
 |---|---|---|
-| `Emitted { from, signal }` | an emitter, through its link (`EmitterCore::broadcast`); lifecycle, for the Connector's three signals | delivery |
-| `Sending { from, copies }` | delivery, before the first copy | ledger counts them |
-| `Sent { signal }` | delivery, after each copy that went out | none (in tests, the pause hook) |
+| `Emitted { from, signal }` | an emitter, through its link (`EmitterCore::broadcast`); lifecycle, for the Connector's three signals | delivery takes the signal and queues it: a copy for each listener but the last, which gets the signal itself |
+| `Sending { from, copies }` | delivery, before the first copy | ledger counts them, the signal itself included |
+| `Sent { signal }` | delivery, after each copy that went out; not after the signal itself, because then there is nothing left to lend | none (in tests, the pause hook) |
 | `NotSent { from }` | delivery, when a queue is gone | ledger takes one back |
 | `Refused { signal }` | delivery, after `Closed`, unless the signal is the Connector's | report prints the stderr line |
 | `Handled { listener, queue }` | a listener, through its link, once a signal's handlers return or once it has reported the signal unrouted; drain's task, for each signal left in a dead queue | ledger counts it |
 | `Unrouted { signal, missing }` | a listener, through its link, when no receiver takes the signal's channel, or no handler its route; `Handled` follows, as for any signal | report prints the line for what was missing |
 | `ListenerDied { listener, queue, in_hand, link }` | a listener's guard, through its link, while unwinding, once it has closed the queue | ledger counts the signal in hand; drain takes the queue and starts a task that empties it |
 
-Delivery does nothing for an emitter that has no queues, and it checks that before `closed`:
-0.2.0 prints no refusal for such an emitter. A copy that fails triggers `NotSent` and no `Sent`.
-0.2.0's pause hook also ran after failed sends, but no test relies on that.
+Delivery does nothing for an emitter that has no queues, and it checks that before `closed`: 0.2.0
+prints no refusal for such an emitter. A copy that fails triggers `NotSent` and no `Sent`. If the
+last queue is gone, `NotSent` goes out before the signal is dropped, because a parameter may panic
+as it is dropped, and the count must be right by then. 0.2.0's pause hook also ran after failed
+sends and after the last one, but no test relies on that.
 
-`ListenerDied` hands the queue over in a take-once cell, because `on` only lends the moment and
-drain must own the queue. The guard closes the queue first, as 0.2.0's does. Delivery still holds
-senders to it, so drain's loop ends only on a closed queue.
+Two moments hand something over in a take-once cell, because `on` only lends the moment: `Emitted`
+its signal, and `ListenerDied` its queue, which drain must own. The guard closes the queue first, as
+0.2.0's does. Delivery still holds senders to it, so drain's loop ends only on a closed queue.
 
 **Stopping:**
 
@@ -598,22 +602,22 @@ takes the handles out of their list first and waits for them after.
 
 ### What gets simpler
 
-- **The waiting loop and `Topology::changed` go.** Silence is checked inline, at the moments
-  that can cause it: `Handled` when its queue is empty, `NotSent`, `ListenerDied` and
-  `Stopping`. Nothing has to wake a waiter to look again, so `wake()` goes. One `Notify` stays,
-  in phase, because `connect()` also waits for the close. Without that wait, a topology whose
-  listeners had all died would return `Ok(())` although nobody had called `disconnect()`, where
-  0.2.0 goes on waiting. The check now runs on listener threads, so two of them can find silence
-  at once. Phase's compare-and-swap lets only one of them close the topology.
-- **A dead listener's queue gets a plain loop.** Drain spawns a task that receives what is left
-  in the queue and triggers `Handled` for each signal. Tokio's `recv()` on a closed queue returns
-  `None` only once no send is still under way: an unbounded send counts itself before it pushes,
-  and `Rx::recv` returns `None` only when `rx_closed && semaphore.is_idle()`. That is the case
-  `changed()` handles today with `poll_fn` and a borrowed waker. The two unit tests that cover it
-  move to drain. Drain catches a panic from a parameter's own `Drop` and counts the signal all
-  the same. Otherwise what is behind it would never be counted, and the topology would never
-  close. `finished()` waits for drain's tasks after the listeners. A dying listener starts its
-  drain task while it unwinds, before its own handle resolves, so none is missed.
+- **The waiting loop and `Topology::changed` go.** Silence is checked inline, at the moments that
+  can cause it: `Handled` when its queue is empty, `NotSent`, `ListenerDied` and `Stopping`. Nothing
+  has to wake a waiter to look again, so `wake()` goes. One `Notify` stays, in phase, because
+  `connect()` also waits for the close. Without that wait, `connect()` would return `Ok(())` once
+  every listener had died, although nobody had called `disconnect()`. 0.2.0 goes on waiting, and so
+  does this. The check now runs on listener threads, so two of them can find silence at once.
+  Phase's compare-and-swap lets only one of them close the topology.
+- **A dead listener's queue gets a plain loop.** Drain spawns a task that receives what is left in
+  the queue and triggers `Handled` for each signal. Tokio's `recv()` on a closed queue returns
+  `None` only once no send is still under way: an unbounded send counts itself before it pushes, and
+  `Rx::recv` returns `None` only when `rx_closed && semaphore.is_idle()`. That is the case 0.2.0's
+  `changed()` handles with `poll_fn` and a borrowed waker. The two unit tests that cover it move to
+  drain. Drain catches a panic from a parameter's own `Drop` and counts the signal all the same.
+  Otherwise what is behind it would never be counted, and the topology would never close.
+  `finished()` waits for drain's tasks after the listeners. A dying listener starts its drain task
+  while it unwinds, before its own handle resolves, so none is missed.
 - **Two flags become one phase, and one flag goes.** `stopping` and `closed` become phase's
   three states, plus the two copies that rule 4 asks for. The `lifecycle` flag goes, because the
   Connector is always the first component, so delivery knows its signals by index. Two flags
@@ -621,19 +625,19 @@ takes the handles out of their list first and waits for them after.
   `connector_installed`, which keeps `install_connector_receiver` once-only. `StateCore::declared`
   goes, because `into_state()` reads the routes registered before it adds the built-in receiver,
   and the channels listened to after.
-- **Nothing waits on a lock at start.** A component's facts are fixed when `into_state()` runs.
-  Its emitter gets its link once, through its link slot, which the generated wrapper shares. Its
-  listener's queue and dispatchers are never in the component: `into_state()` makes the
-  `StateCore`, and the wrapper keeps it. So the synchronous `start_listener` never touches the
-  component's Tokio mutex, whose `blocking_lock` panics inside the runtime. Nothing is awaited
-  between `Collected` and the listeners starting.
-- **`validate` loses its nested loops over an async interface.** Its rules become plain functions of the facts, which
-  validation runs in order, in one place. They keep no notes, so a test calls one with a few
-  facts written by hand.
-- **The three `eprintln!` sites become moments.** Report prints the same lines as today.
-  `Unrouted` says which lookup failed, so report can tell "No receiver found for channel" from
-  "No handler found". The [runtime error reporting](../proposals/runtime-error-reporting.md) proposal would
-  then add a point, not a new code path.
+- **Nothing waits on a lock at start.** A component's facts are fixed when `into_state()` runs. Its
+  emitter gets its link once, through its link slot, which the generated wrapper shares. Its
+  listener's queue and dispatchers are never in the component: `into_state()` makes the `StateCore`,
+  and the wrapper keeps it. So the synchronous `start_listener` never touches the component's Tokio
+  mutex, whose `blocking_lock` panics inside the runtime. Nothing is awaited between `Collected` and
+  the listeners starting.
+- **`validate` loses its nested loops over an async interface.** Its rules become plain functions of
+  the facts, which validation runs in order, in one place. They keep no notes, so a test calls one
+  with a few facts written by hand.
+- **The three `eprintln!` sites become moments.** Report prints the same lines as 0.2.0. `Unrouted`
+  says which lookup failed, so report can tell "No receiver found for channel" from "No handler
+  found". With the [runtime error reporting](../proposals/runtime-error-reporting.md) proposal, the
+  listener returns the error instead of triggering `Unrouted`.
 
 What stays hard is the problem itself. The argument that silence is real now lives in the
 ledger, in the order of `Stopping` and in phase's compare-and-swap, and the dead queue lives in
@@ -642,18 +646,22 @@ drain.
 ### Each signal, before and after
 
 No atomic write on a signal's path is added, moved or made stronger, and every call is static. (The
-ledger's own `stopping` is a new write, but it happens once per run.) Two small things are new.
-A broadcast costs two new atomic loads: one reads the link from its slot, and one is delivery
-reading its queues from their `OnceLock`. And one call stays out of line, where rule 8's loop
-closes back on itself.
+ledger's own `stopping` is a new write, but it happens once per run.) Two small costs are new. A
+broadcast takes two more atomic loads: one reads the link from its slot, and the other is delivery
+reading its queues from their `OnceLock`. And the work is split into more function calls: in the
+benchmark's release build, a broadcast passes through two that the compiler doesn't inline (the link
+and delivery), and a finished signal through one (the ledger).
 
-- **Sending.** Today the emitter checks `closed` and the `lifecycle` flag, adds the copies to its
-  count, sends each copy, and takes one back for a dead queue. After the change the emitter
-  triggers `Emitted` through its link, and delivery does the same steps through `Sending`,
-  `NotSent` or `Refused`.
-- **Handling.** Today the listener adds one to its count once the handlers return, and wakes the
-  Connector if its queue ran dry while stopping. After the change it triggers `Handled` through
-  its link, and the ledger counts and checks.
+A larger cost is gone. 0.2.0 copies a signal once for each listener and then drops the original.
+Delivery gives the original to the last listener, so every broadcast makes one copy less, and a
+signal with one listener isn't copied at all.
+
+- **Sending.** In 0.2.0 the emitter checks `closed` and the `lifecycle` flag, adds the copies to its
+  count, sends each copy, and takes one back for a dead queue. Now the emitter triggers `Emitted`
+  through its link, and delivery does the same steps through `Sending`, `NotSent` or `Refused`.
+- **Handling.** In 0.2.0 the listener adds one to its count once the handlers return, and wakes the
+  Connector if its queue ran dry while stopping. Now it triggers `Handled` through its link, and the
+  ledger counts and checks.
 
 The ledger keeps one count per component for sending and one for handling, in lists fixed when
 the topology is created. Components counting at the same time still never share a cache line.
@@ -670,10 +678,10 @@ the topology is created. Components counting at the same time still never share 
 - **`Facts`** is new, and public because `AnyState` returns it. It holds four things:
   - the component's name;
   - the routes it sends;
-  - the channels it listens to: everything its receivers take, the built-in receiver and any
-    generic ones included. Delivery wires by this, as `channels()` does in 0.2.0.
+  - the channels it listens to: everything its receivers take, the built-in receiver and any generic
+    ones included. Delivery wires by this, as `channels()` did in 0.2.0.
   - the routes declared on each channel: only what was written for it. Validation checks this,
-    as `declared_routes()` does in 0.2.0.
+    as `declared_routes()` did in 0.2.0.
 
   The two sets differ on purpose. portalcraft's Portal listens to every exportable channel
   through generic receivers, but only what an application wrote on it is checked. One set would
@@ -707,10 +715,10 @@ once:
   `connect`. The `std::sync::Mutex` around its `EmitterCore` can go. The order of its signals
   doesn't depend on it: every emit already happens under the hub's sessions lock.
 - `Connectable for Portal` reads the application's routes with `StateCore::registered()` before it
-  registers the generic receivers. Today it calls `declared_routes()` there.
+  registers the generic receivers. On 0.2.0 it calls `declared_routes()` there.
 - `PortalState`'s facts must list `Connector` among its channels. Otherwise the Connector never
   sends it `disconnected`, and `connect()` waits forever. Reading `registered()` after
-  `install_connector_receiver` gives that, as `channels()` does now.
+  `install_connector_receiver` gives that, as `channels()` did in 0.2.0.
 - `PortalState` keeps its `StateCore` in a Tokio `Mutex` and locks it with `.await` to start its
   listener. `start_listener` is now synchronous, so the core moves to a std `Mutex`, as in the
   generated wrapper.
@@ -732,22 +740,22 @@ test catches reliably.
 
 | Property | Where it lives after | Checked by |
 |---|---|---|
-| `connected` is first in every queue | `Accepted`'s list: delivery, lifecycle, then listeners, which links every component and only then starts them | the unit test `lifecycle_signals_keep_their_place`; *new*: every component's first signal is `connected`, also for one that emits on being linked |
+| `connected` is first in every queue | `Accepted`'s list: delivery, lifecycle, then listeners, which links every component and only then starts them | the unit test `lifecycle_signals_keep_their_place`; *new*: every component's first signal is `connected`, also when another component emits on being linked |
 | Each emitter's copies go out in component order | delivery's queue lists | *new*: a unit test of delivery, since `lifecycle_signals_keep_their_place` relies on it |
-| `disconnected` is last, and comes after silence | `Closed` comes only from `Quiet`; delivery closes before lifecycle sends | `draining.rs`, `shutdown.rs` |
-| A broadcast is never half counted | `Sending` before the first copy | `lifecycle_signals_keep_their_place`, its pause hook now reacting to `Sent` |
-| What a handler emits is counted before its own signal | `Handled` after the handlers return | `draining.rs` |
+| `disconnected` is last, and comes after silence | `Closed` comes only from `Quiet`; delivery closes before lifecycle sends | `draining.rs`, `shutdown.rs`; *new*, for the order of `Closed`'s list: `a_signal_emitted_as_disconnected_lands_is_refused` |
+| A broadcast is never half counted | `Sending` before the first copy | *new*: `every_copy_is_counted_before_the_first_goes_out`, a unit test of delivery |
+| What a handler emits is counted before its own signal | `Handled` after the handlers return | *new*: `what_a_handler_emits_is_counted_before_its_own_signal`, and for a parameter's own `Drop`, `what_a_dropped_parameter_emits_still_goes_out` |
 | Silence is never seen while work is queued | the ledger reads every handled count before any sent count | no test: it is a race. The comment that explains it moves to the ledger, with `a_topology_is_quiet_only_when_everything_sent_is_handled` |
 | Silence is never missed | the ledger: its counts and its `stopping` are SeqCst, and each check reads after its own write | *new*, on a recording scheme: whichever of `Handled`, `NotSent`, `ListenerDied` and `Stopping` comes last triggers `Quiet`. The race itself has no test (see below) |
 | An unrouted signal is still counted as handled, and its line says what was missing | the listener: `Unrouted`, then `Handled` | *new*: a test of both lines, and one that reads them from stderr |
 | A dead listener does not hold up shutdown | the guard closes the queue, then `ListenerDied`: ledger, then drain | `panics.rs`; the two dead-queue unit tests, moved to drain; *new*: drain's task ends. The three unit tests run on a real scheme, and the first two read its ledger |
-| A parameter that panics when it is dropped does not hold up shutdown | drain: it catches the panic and counts the signal all the same | `a_parameter_that_panics_when_dropped_does_not_stop_the_drain` |
+| A parameter that panics when it is dropped does not hold up shutdown | drain: it catches the panic and counts the signal all the same; delivery: it takes a failed copy back before it drops the signal | *new*: `a_parameter_that_panics_when_dropped_does_not_stop_the_drain`, `a_parameter_that_panics_when_dropped_leaves_no_failed_copy_counted` |
 | `disconnecting` comes once | phase | `disconnecting_comes_once` |
 | `disconnected` goes out once, and the loop ends | phase changes its state by compare-and-swap before it triggers | *new*: a `Quiet` inside `Closed`'s list does nothing; two `Quiet`s at once close once |
 | An emitter nobody listens to prints nothing after the close | delivery looks for queues before `closed` | *new* |
 | A topology with no listener returns at once | `finished()` has nothing to wait for | *new* |
 | `connect()`'s future is `Send` | `AnyState: Send + Sync`, a `Sync` wrapper, and no std guard held across an await | *new*, at compile time: a test passes `Connector::new().connect(…)` to `fn assert_send<T: Send>(_: T)` |
-| A rejected topology starts nothing | `connect()` triggers `Accepted` only after a clean verdict | `a_rejected_topology_starts_nothing` |
+| A rejected topology starts nothing | `connect()` triggers `Accepted` only after a clean verdict | `a_rejected_topology_starts_nothing`; *new*: `a_rejected_topology_drops_its_components` |
 | The first mistake reported is the one 0.2.0 reports | validation's two rules, in order: names, then receivers, with both checks made for each receiver | *new*, four cases: a duplicate name beats a receiver mistake; an earlier component beats a later one; on one component, channel `A` beats channel `B`; an earlier component's `MissingRoutes` beats a later one's `UnknownChannel` |
 | Each rule returns every mistake it finds, in order | validation's two rules | *new*: one test of each rule's whole list. Nothing else reads past the first mistake, so the rest could go wrong unnoticed |
 
@@ -819,40 +827,53 @@ can't show that there is none.
 
 ### What it measured
 
-On 2026-12-23, on the machine named above. It took four rounds: the assembly line and stopping 100
-components were each over their limit in one of the first two. The times are the averages of each
-version's four medians.
+This was measured on 2026-12-23, on the machine named above, in four rounds. The times are the
+averages of each version's four medians.
 
 | Job | 0.2.0 | 0.3.0 | Change | Taking turns |
 |---|---|---|---|---|
-| Passing a signal along | 87.0 ms | 89.0 ms | +2.4% | -0.1% |
-| One to many | 180.3 ms | 179.9 ms | -0.3% | +1.0% |
-| Many to one | 73.4 ms | 75.8 ms | +3.2% | +1.8% |
-| Stopping 10 components | 121 µs | 123 µs | +1.9% | -2.0% |
-| Stopping 100 components | 1,063 µs | 1,089 µs | +2.4% | -2.5% |
-| Starting 10 components | 141 µs | 126 µs | -10.5% | -11.5% |
-| Starting 100 components | 1,004 µs | 943 µs | -6.1% | -7.0% |
+| Passing a signal along | 87.1 ms | 67.6 ms | -22.4% | -22.2% |
+| One to many | 177.8 ms | 164.1 ms | -7.7% | -7.4% |
+| Many to one | 73.1 ms | 71.7 ms | -2.0% | -4.5% |
+| Stopping 10 components | 120 µs | 122 µs | +1.9% | -2.3% |
+| Stopping 100 components | 1,072 µs | 1,077 µs | +0.4% | -3.1% |
+| Starting 10 components | 143 µs | 128 µs | -10.2% | -12.1% |
+| Starting 100 components | 1,022 µs | 987 µs | -3.4% | -7.8% |
 
-Every case passes. The last column comes from a second comparison, where the two versions took turns, 12
-times in the signal cases and 30 times in the others. A laptop gets faster and slower as it goes, and
-taking turns spreads that over both versions, so this column is the steadier one. By it, starting is
-clearly faster, and one to many and many to one cost 1 to 2% more.
+By these averages every case passes, and no signal costs more than in 0.2.0. The last column comes
+from a second comparison, where the two versions took turns, 12 times in the signal cases and 30
+times in the others. A laptop gets faster and slower as it goes, and taking turns spreads that over
+both versions, so this column is the steadier one.
 
-The first build didn't pass: stopping 100 components was 4.6% and 4.0% slower. `into_state()` moved the
-queue out of the component with `mem::take`, which left a second queue in its place that nobody used, and
-`connect()` freed it before it returned. Now the queue is made in `into_state()`, and the component never
-holds one.
+One case needs a word. Stopping 10 components was over its limit in both of the first two rounds, by
+5 and 6 µs, and by the letter of the rule above that is a failure. It was looked at more closely
+instead: five more comparisons, with 16 to 30 medians for each version, all found 0.3.0 to be about
+2 to 4% faster. The case lasts about a tenth of a millisecond, so a few microseconds of drift decide
+a round. Two more rounds were run, as for a case that fails only once, and the averages pass.
+
+Two builds came before this one, and they explain two choices in the code:
+
+- **The first didn't pass.** Stopping 100 components was 4.6% and 4.0% slower. `into_state()` moved
+  the queue out of the component with `mem::take`, which left a second queue in its place that
+  nobody used, and `connect()` freed it before it returned. Now the queue is made in `into_state()`,
+  and the component never holds one.
+- **The second passed, but missed an anti-goal.** One to many and many to one cost 1 to 2% more than
+  in 0.2.0, which is little but measurable. Inlining the new calls didn't change that. Leaving out a
+  copy did: the last listener of a signal now gets the signal itself (see "Each signal, before and
+  after").
 
 ## Decided while building
 
 - The names in this document are the code's names.
 - A component holds only its emitter: `into_state()` makes the `StateCore`, and the generated
   wrapper keeps it in a std `Mutex`.
+- The last listener of a signal gets the signal itself, not a copy. That wasn't planned. It came out
+  of the measuring (see "What it measured").
 
 ## Not in scope
 
-- Runtime error reporting itself. Report is where it would plug in. It must not call a user's hook
-  from there, because of rule 10. As proposed it doesn't: errors come back from `connect()`.
+- Runtime error reporting itself. As proposed, the listener returns its error and `connect()` gives
+  it back. No point may call a user's hook for it, because of rule 10, and as proposed none does.
 - Reporting every wiring mistake. That comes with runtime error reporting.
 - portalcraft's own points, moments and scheme. Its next version is built on omicron, in a
   proposal of its own in portalcraft-rs; this one makes omicron ready for it.

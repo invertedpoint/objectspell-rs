@@ -12,13 +12,15 @@ Connector::new().connect((X::default(), Y::default())).await?;
    signals, and no two components may share a name. A problem returns here, before anything is
    linked or started. See [Wiring](wiring.md).
 2. **Finds the listeners of each component,** by name.
-3. **Queues `connected`** for every listening component. No component can emit yet and no listener has
-   started, so it is the first signal in every queue.
+3. **Queues `connected`** for every listening component. No component can emit yet and no listener
+   has started, so it is the first signal in every queue.
 4. **Links each component to the topology.** From here on, what it emits reaches its listeners.
 5. **Starts a listener** for every component that listens to something. A component with no
    receivers gets none — it has nothing to do and nothing to stop.
 
 `connect()` does not return until the topology shuts down. It is normally the whole program.
+Dropping its future stops nothing: the listeners keep running, and `disconnected` still goes out
+once the topology has been disconnected and is silent.
 
 ## The `connected` signal
 
@@ -64,11 +66,11 @@ Shutdown has two signals, and a wait between them:
 1. **`disconnecting`.** `disconnect()` emits it, once: a second call, from anywhere, does
    nothing. It stops nothing. Every component is still connected, keeps handling what is queued
    and what arrives, and hears what the others emit.
-2. **Silence.** The topology goes on until it is silent: no signal is queued anywhere and no handler is
-   running.
-3. **`disconnected`.** It goes out as soon as the topology is silent, and it is the last signal. Nothing
-   else is handled anywhere after it. Every listening component handles it and ends, and `connect()`
-   returns `Ok(())` once every `disconnected` handler has returned.
+2. **Silence.** The topology goes on until it is silent: no signal is queued anywhere and no handler
+   is running.
+3. **`disconnected`.** It goes out as soon as the topology is silent, and it is the last signal.
+   Nothing else is handled anywhere after it. Every listening component handles it and ends, and
+   `connect()` returns `Ok(())` once every `disconnected` handler has returned.
 
 A topology is either active, with a signal queued or a handler running, or silent, waiting for
 something outside it. Work in progress is never cut off: it is finished first.

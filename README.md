@@ -112,8 +112,8 @@ The same program split across real files is in [`examples/simple`](https://githu
   handles one signal at a time, so its own fields need no lock.
 - **Receiver** — `#[objectspell::receiver]` on an impl block, **named after the component it
   listens to**.
-- **Connector** — starts and stops the whole topology. `disconnect()` announces the shutdown, and
-  `connect()` ends it once nothing is queued and no handler is running.
+- **Connector** — starts and stops the whole topology. `disconnect()` announces the shutdown. The
+  topology ends once nothing is queued and no handler is running, and then `connect()` returns.
 
 ## Documentation
 

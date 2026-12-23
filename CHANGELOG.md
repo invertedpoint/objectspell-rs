@@ -5,57 +5,69 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
-The library's own inside is built from events now, the way a program written with it is. Components
-written with the macros need no change. Unless an entry says otherwise, what follows is for code that
-implements `AnyState`, or drives `EmitterCore` or `StateCore`, by hand.
+The library's internals are built from events now, the way a program written with it is. Components
+written with the macros need no change. Unless an entry says otherwise, what follows is for code
+that implements `AnyState` or calls its methods, drives `EmitterCore` or `StateCore`, or names
+`Topology`.
 
 ### Added
 
-- **`objectspell::omicron`.** The small core that the internals are built on, for other libraries too:
-  two traits, `On` and `Trigger`, and the rules that keep a design made of them sound.
-- **`Facts`.** What the Connector needs to know about a component: its name, the signals it sends, the
-  channels it listens to, and the receivers written for it.
-- **`Link` and `LinkSlot`.** A component's handle on its topology, and the place where an emitter keeps
-  it. `EmitterCore::link_slot()` returns that place, and a shared reference is enough to fill it.
+- **`objectspell::omicron`.** The small core that the internals are built on, for other libraries
+  too: two traits, `On` and `Trigger`, and the rules that keep a design made of them sound.
+- **`Facts`.** What the Connector needs to know about a component: its name, the signals it sends,
+  the channels it listens to, and the receivers written for it.
+- **`Link` and `LinkSlot`.** A component's handle on its topology, and the place where an emitter
+  keeps it. `EmitterCore::link_slot()` returns that place, and a shared reference is enough to fill
+  it.
 - **`StateCore::registered()`.** What is registered so far: each channel with its routes.
 
 ### Changed
 
+- **Signals cost less,** for everybody. The last listener of a signal gets the signal itself and not
+  a copy, so a signal with one listener isn't copied at all. In our benchmark, passing a signal
+  along a line of components takes about 20% less time than in 0.2.0, and sending one to eight
+  listeners about 7% less. Starting a topology takes about 10% less.
 - **`AnyState` has four methods, none of them async,** in place of eight async ones:
-
-  | 0.2.0 | Now |
-  |---|---|
-  | `emitter_name`, `emitter_routes`, `channels`, `declared_routes` | `facts()`, with the fields `name`, `routes`, `channels` and `declared` |
-  | `sender` | `queue` |
-  | `connect_receiver` | `take_link` |
-  | `start_listener`, with a `&Topology` | `start_listener`, with a `Link` |
-  | `broadcast` | nothing: only the Connector needed it |
-
+  - `facts()` replaces `emitter_name`, `emitter_routes`, `channels` and `declared_routes`. It lends
+    one `Facts`. Make it once with `Facts::new(name)`, set its fields `routes`, `channels` and
+    `declared`, and keep it.
+  - `queue()` replaces `sender()`.
+  - `take_link()` replaces `connect_receiver()`. It is called once, not once per listener. Give the
+    link to the emitter with `link_slot().set(link)`, or nothing it sends goes out.
+  - `start_listener()` takes a `Link` in place of a `&Topology`. It can't await, so keep the
+    `StateCore` in a std `Mutex`, not a Tokio one.
+  - `broadcast()` is gone: only the Connector needed it.
 - **`StateCore::spawn_listener` takes a `Link`** in place of a `&Topology`.
-- **An emitter stays with the first topology it is linked in.** In 0.2.0, one that nobody listened to
-  there still worked in a second topology.
+- **An emitter stays with the first topology it is linked in.** In 0.2.0, an emitter with no
+  listener in its first topology still worked in a second one.
 
 ### Removed
 
-- **`Topology`.** A `Link` takes its place.
-- **`EmitterCore::connect`.** An emitter no longer holds the queues of its listeners. Give it a link, and
-  the topology finds them.
-- **`StateCore::channels` and `StateCore::declared_routes`.** `registered()` replaces both. Read it before
-  `install_connector_receiver()` for what was written, and after it for everything.
-- **The hidden field `state_core`** that `#[objectspell::state]` added to every component. The queue is
-  made in `into_state()` now.
+- **`Topology`.** A `Link` takes its place, but only `connect()` makes one. So an emitter or a
+  listener can't be run outside a topology any more, not even in a test. Where a test called
+  `Topology::new()`, connect a small topology instead.
+- **`EmitterCore::connect`.** An emitter no longer holds the queues of its listeners. Give it a
+  link, and the topology finds them.
+- **`StateCore::channels` and `StateCore::declared_routes`.** `registered()` replaces both. Read it
+  before `install_connector_receiver()` for what was written, and after it for everything.
+- **The hidden field `state_core`** that `#[objectspell::state]` added to every component, and the
+  hidden field `inner` of the wrapper it generates. The queue is made in `into_state()` now.
 
 ### Fixed
 
 - **The components of a rejected topology are freed,** for everybody. In 0.2.0, one with a receiver
   written for it stayed in memory after `connect()` had returned a `WiringError`.
-- **`disconnected` goes out even if the future of `connect()` was dropped,** for everybody. In 0.2.0 only
-  a running `connect()` could send it.
-- **A value that panics when it is dropped no longer makes `connect()` panic,** for everybody. It happened
-  if the value was waiting in the queue of a component that had died.
-- **`connected` is the first signal in every queue** even if a component emits from a thread of its own
-  while the topology starts. In 0.2.0 its signal could come first.
-- **The README's links work on crates.io,** and the library's name is written `objectspell` everywhere.
+- **`disconnected` goes out even if the future of `connect()` was dropped,** for everybody. In 0.2.0
+  only a running `connect()` could send it.
+- **A signal's argument that panics when it is dropped no longer makes `connect()` panic,** for
+  everybody. It happened if the signal was waiting in the queue of a component that had died.
+- **What a signal's argument emits when it is dropped still goes out while the topology winds
+  down,** for everybody. In 0.2.0 the signal was counted first, so the topology could close in
+  between.
+- **`connected` is the first signal in every queue** even if a component emits from a thread of its
+  own while the topology starts. In 0.2.0 its signal could come first.
+- **The README's links work on crates.io,** and the library's name is written `objectspell`
+  everywhere.
 
 ## 0.2.0 - 2026-12-03
 

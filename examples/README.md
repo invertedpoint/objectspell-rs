@@ -26,6 +26,6 @@ All three use the usual layout: one module per component, holding the component,
 block, and the receivers that listen to it. No component refers to another's types — only
 `main.rs` knows the full list.
 
-All three exit on their own. None calls `std::process::exit`: each ends by calling `disconnect()`, which announces the
-shutdown with `disconnecting`. Once the topology is silent, `connect()` emits `disconnected`, the
-last signal, waits for every `disconnected` handler to return, and returns itself.
+All three exit on their own. None calls `std::process::exit`: each ends by calling `disconnect()`,
+which announces the shutdown with `disconnecting`. Once the topology is silent, `disconnected` goes
+out, the last signal. `connect()` returns after every handler of it has.
