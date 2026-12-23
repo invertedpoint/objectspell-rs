@@ -82,16 +82,21 @@ impl Connector {
     /// `disconnected`, the last signal, and `connect` returns once every handler of it has
     /// returned. A topology that never falls silent never ends, and there is no time limit.
     ///
-    /// `connected` is queued before any listener starts, so it is first in every queue. A
-    /// topology whose wiring is wrong is rejected before anything starts, and one with no
-    /// listener at all returns at once.
+    /// `connected` is queued before any component can emit and before any listener starts, so it
+    /// is first in every queue. A topology whose wiring is wrong is rejected before anything
+    /// starts, and one with no listener at all returns at once.
     ///
-    /// Dropping the future stops nothing: the listeners keep running, and `disconnected` still
-    /// goes out if the topology is later disconnected and falls silent.
+    /// Dropping the future does not stop the topology: its listeners keep running, and
+    /// `disconnected` still goes out if it is later disconnected and falls silent. A component
+    /// that listens to nothing is dropped with the future.
     pub async fn connect<C: Connectable>(self, components: C) -> Result<(), crate::WiringError> {
-        // The Connector comes first: the points know its signals by that.
-        let mut states = vec![self.into_state()];
-        components.into_states(&mut states);
+        // The Connector comes first: the points know its signals by that. The others are collected
+        // on their own, so that no `Connectable` can put a component in front of it.
+        let connector = self.into_state();
+        let mut collected = Vec::new();
+        components.into_states(&mut collected);
+        let mut states = vec![connector];
+        states.append(&mut collected);
         // `states` keeps every component alive until this returns.
         let components: Vec<&dyn AnyState> = states.iter().map(|state| state.as_ref()).collect();
         let topology = Topology::new(&components);
@@ -104,7 +109,7 @@ impl Connector {
             return Err(mistake);
         }
 
-        // Link the queues, queue `connected`, and start the listeners.
+        // Wire the queues, queue `connected`, link the components and start the listeners.
         let links = topology.links();
         topology.trigger(Accepted {
             components: &components,

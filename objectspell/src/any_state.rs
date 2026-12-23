@@ -47,6 +47,10 @@ pub trait AnyState: Send + Sync {
 
     /// Give its emitter the link, with [`LinkSlot::set`](crate::LinkSlot::set). A component that
     /// sends nothing ignores it.
+    ///
+    /// By the time this is called `connected` is in every queue, so whatever the component emits
+    /// from then on comes after it. An emitter keeps the first link it is given, so it stays with
+    /// the first topology it is connected in.
     fn take_link(&self, link: Link);
 
     /// Start its listener with [`StateCore::spawn_listener`](crate::StateCore::spawn_listener), the

@@ -1,4 +1,5 @@
-//! Listeners: starts every component's listener, and keeps them for `connect()` to wait for.
+//! Listeners: gives every component its link, then starts the listeners, and keeps them for
+//! `connect()` to wait for.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -6,7 +7,8 @@ use crate::listener::ListenerHandle;
 use crate::moments::Accepted;
 use crate::omicron::On;
 
-/// Starts each component's listener with that component's link, and keeps the handles.
+/// Links every component, then starts each listener with its component's link, and keeps the
+/// handles.
 pub(crate) struct Listeners {
     started: Mutex<Vec<ListenerHandle>>,
 }
@@ -31,6 +33,11 @@ impl Listeners {
 
 impl<S> On<Accepted<'_>, S> for Listeners {
     fn on(&self, moment: &Accepted<'_>, _scheme: &S) {
+        // A loop of its own: every component has its link before the first listener runs, because
+        // a handler may emit through another component's shared emitter.
+        for (component, link) in moment.components.iter().zip(&moment.links) {
+            component.take_link(link.clone());
+        }
         for (component, link) in moment.components.iter().zip(&moment.links) {
             // Started before the lock is taken: this is the component's code.
             if let Some(listener) = component.start_listener(link.clone()) {
@@ -56,7 +63,7 @@ mod tests {
     pub struct Mute {}
 
     #[tokio::test]
-    async fn only_components_that_listen_are_started() {
+    async fn every_component_is_linked_and_only_those_that_listen_are_started() {
         let (hearing, deaf) = (Part::new("Ear", &["Gate"]), Part::new("Gate", &[]));
         let scheme = Arc::new(Scheme::new(2));
         let listeners = Listeners::new();
@@ -70,6 +77,8 @@ mod tests {
         );
 
         assert_eq!(listeners.take().len(), 1);
+        assert_eq!(hearing.slot.get().map(Link::component), Some(0));
+        assert_eq!(deaf.slot.get().map(Link::component), Some(1));
     }
 
     #[test]

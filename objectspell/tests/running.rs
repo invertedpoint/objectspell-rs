@@ -244,6 +244,8 @@ async fn dropping_connect_leaves_the_components_running() {
 }
 
 /// With `connect()` gone, whoever finds the silence still sends `disconnected`.
+///
+/// This one is new behaviour: in 0.2.0 only a running `connect()` could send `disconnected`.
 #[tokio::test]
 async fn a_dropped_connect_still_ends_with_disconnected() {
     let go = Arc::new(Notify::new());

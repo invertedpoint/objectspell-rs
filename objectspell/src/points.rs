@@ -1,10 +1,10 @@
 //! The engine's points, one module each, and for tests a scheme that only records.
 //!
 //! The rules a topology is checked against are in `validation`, the sending of each signal to its
-//! queues in `delivery`, the Connector's own signals in `lifecycle`, the starting of the listeners
-//! in `listeners`, the count of signals and the announcement of silence in `ledger`, the move from
-//! running to closed in `phase`, the emptying of a dead listener's queue in `drain`, and the lines
-//! on stderr in `report`.
+//! queues in `delivery`, the Connector's own signals in `lifecycle`, the linking of the components
+//! and the starting of their listeners in `listeners`, the count of signals and the announcement of
+//! silence in `ledger`, the move from running to closed in `phase`, the emptying of a dead
+//! listener's queue in `drain`, and the lines on stderr in `report`.
 
 pub(crate) mod delivery;
 pub(crate) mod drain;

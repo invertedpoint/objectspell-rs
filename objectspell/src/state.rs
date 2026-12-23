@@ -298,6 +298,8 @@ impl Default for StateCore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::moments::Sending;
+    use crate::omicron::Trigger;
     use crate::scheme::Scheme;
 
     /// Stands in for a dispatcher the `receiver` macro would generate.
@@ -354,5 +356,36 @@ mod tests {
         core.install_connector_receiver();
 
         assert_eq!(core.dispatchers["Connector"]["disconnected"].len(), 1);
+    }
+
+    /// Emits when it is dropped.
+    struct Parting(Link);
+    impl Drop for Parting {
+        fn drop(&mut self) {
+            self.0.emitted(Signal::new("Gate", "parted"));
+        }
+    }
+
+    /// The topology is stopping, so counting the signal first would close the topology, and what its
+    /// parameter emits would be refused.
+    #[tokio::test]
+    async fn what_a_dropped_parameter_emits_still_goes_out() {
+        let scheme = Arc::new(Scheme::new(2));
+        let link = Link::new(&scheme, 1);
+        let (live, mut heard) = mpsc::unbounded_channel();
+        scheme.delivery.wire(vec![vec![], vec![live]]);
+        let mut core = StateCore::new();
+        core.register(Box::new(Probe));
+        scheme.trigger(Sending { from: 0, copies: 1 });
+        core.sender()
+            .send(Signal::new("Pinger", "ping").with_param("parting", Parting(link.clone())))
+            .unwrap();
+
+        Link::new(&scheme, 0).stop_asked();
+        let listener = core.spawn_listener(link).expect("it listens to Pinger");
+        drop(core); // the last sender: the queue ends after its one signal, and so does the listener
+        listener.finished().await;
+
+        assert_eq!(heard.try_recv().unwrap().route, "parted");
     }
 }

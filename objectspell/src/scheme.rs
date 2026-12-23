@@ -5,8 +5,9 @@
 //! and a moment triggered inside one is handled completely before the next point in the list runs.
 //!
 //! A topology starts like this. `connect()` triggers `Collected`, and validation checks the
-//! wiring. If it finds no mistake, `connect()` triggers `Accepted`: delivery links the queues,
-//! lifecycle emits `connected`, and listeners starts them.
+//! wiring. If it finds no mistake, `connect()` triggers `Accepted`: delivery finds the queues of
+//! each emitter, lifecycle emits `connected`, and listeners gives each component its link and then
+//! starts the listeners.
 //!
 //! A topology stops like this. `StopAsked` moves phase to stopping, and phase triggers `Stopping`:
 //! lifecycle emits `disconnecting`, and the ledger starts to look for silence. Once everything
@@ -133,9 +134,9 @@ impl Trigger<Collected<'_>> for Scheme {
 
 impl Trigger<Accepted<'_>> for Scheme {
     fn trigger(&self, moment: Accepted<'_>) {
-        self.delivery.on(&moment, self); // 1. queues for each emitter, a link for each component
-        self.lifecycle.on(&moment, self); // 2. `connected`, first in every queue
-        self.listeners.on(&moment, self); // 3. only then do the listeners start
+        self.delivery.on(&moment, self); // 1. the queues of each emitter
+        self.lifecycle.on(&moment, self); // 2. `connected`, first: no component has its link yet
+        self.listeners.on(&moment, self); // 3. a link for each component, then the listeners
     }
 }
 

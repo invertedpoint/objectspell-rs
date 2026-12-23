@@ -67,12 +67,7 @@ impl<S> On<Accepted<'_>, S> for Delivery {
             })
             .collect();
 
-        // Wired before any link is handed out: a component's own task may emit as soon as it
-        // has one.
         self.wire(queues);
-        for (component, link) in moment.components.iter().zip(&moment.links) {
-            component.take_link(link.clone());
-        }
     }
 }
 
@@ -125,17 +120,14 @@ where
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
-    use std::sync::Arc;
 
     use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
     use super::Delivery;
     use crate::any_state::AnyState;
-    use crate::link::Link;
     use crate::moments::{Accepted, Closed, Emitted, NotSent, Refused, Sending, Sent, CONNECTOR};
     use crate::omicron::{On, Trigger};
     use crate::points::{Part, Recorder};
-    use crate::scheme::Scheme;
     use crate::signal::Signal;
 
     fn opened(from: usize) -> Emitted {
@@ -163,16 +155,11 @@ mod tests {
         ];
         let components: Vec<&dyn AnyState> =
             parts.iter().map(|part| part as &dyn AnyState).collect();
-        let scheme = Arc::new(Scheme::new(parts.len()));
-        let links = (0..parts.len())
-            .map(|number| Link::new(&scheme, number))
-            .collect();
-
         let delivery = Delivery::new();
         delivery.on(
             &Accepted {
                 components: &components,
-                links,
+                links: Vec::new(),
             },
             &Recorder::default(),
         );
@@ -187,9 +174,6 @@ mod tests {
         };
         assert!(are(1, &[0, 2, 3]), "Gate's listeners, in component order");
         assert!(are(0, &[2, 3]), "the Connector's listeners");
-        for (number, part) in parts.iter().enumerate() {
-            assert_eq!(part.slot.get().map(Link::component), Some(number));
-        }
     }
 
     #[test]
