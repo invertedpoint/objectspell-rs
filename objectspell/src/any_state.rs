@@ -1,8 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use tokio::sync::mpsc::UnboundedSender;
+
+use crate::link::Link;
 use crate::listener::ListenerHandle;
 use crate::signal::Signal;
-use crate::topology::Topology;
 
 /// What the library needs to know about a component. Fixed once the component is made.
 #[derive(Clone, Debug)]
@@ -34,36 +36,20 @@ impl Facts {
 
 /// Trait to allow abstracting over typed States in the Connector.
 /// `#[objectspell::state]` implements this on a generated wrapper around `Arc<Mutex<T>>`.
-#[async_trait::async_trait]
 pub trait AnyState: Send + Sync {
-    /// Start the signal listening loop, counting what it handles in `topology`.
-    ///
-    /// Start it through [`StateCore::spawn_listener`](crate::StateCore::spawn_listener): it is
-    /// the only listener that counts, and the Connector never sees silence for a signal that
-    /// nothing counts as handled.
-    ///
-    /// `None` for a state that listens to nothing.
-    async fn start_listener(&self, topology: &Topology) -> Option<ListenerHandle>;
-
-    /// The sender half of the state's channel. Used by emitters to broadcast signals here.
-    ///
-    /// Every signal queued to it must come through a counted broadcast. A signal pushed through
-    /// this sender directly is counted as handled but never as sent, so the counts no longer
-    /// match: the topology can end early, or never end.
-    async fn sender(&self) -> Option<tokio::sync::mpsc::UnboundedSender<Signal>>;
-
-    /// What the library needs to know about this component. Fixed once the component is made.
+    /// What the library needs to know about this component.
     fn facts(&self) -> &Facts;
 
-    /// Broadcast a signal from this state's emitter to all connected receivers.
-    async fn broadcast(&self, signal: Signal);
+    /// The sending half of its queue, if it has one. Every signal must come through an emitter: one
+    /// pushed in directly is counted as handled but never as sent, so the topology can end early, or
+    /// never.
+    fn queue(&self) -> Option<UnboundedSender<Signal>>;
 
-    /// Connect a receiver (another state's sender) to this state's emitter, within `topology`.
-    ///
-    /// The first receiver gives the emitter its count in the topology.
-    async fn connect_receiver(
-        &self,
-        sender: tokio::sync::mpsc::UnboundedSender<Signal>,
-        topology: &Topology,
-    );
+    /// Give its emitter the link, with [`LinkSlot::set`](crate::LinkSlot::set). A component that
+    /// sends nothing ignores it.
+    fn take_link(&self, link: Link);
+
+    /// Start its listener with [`StateCore::spawn_listener`](crate::StateCore::spawn_listener), the
+    /// only one that counts. `None` for a component that listens to nothing.
+    fn start_listener(&self, link: Link) -> Option<ListenerHandle>;
 }

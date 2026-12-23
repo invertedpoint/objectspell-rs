@@ -4,11 +4,26 @@ use std::cell::Cell;
 
 use tokio::sync::mpsc::UnboundedReceiver;
 
+use crate::any_state::AnyState;
 use crate::link::Link;
 use crate::signal::Signal;
 
 /// The Connector is always the first component.
 pub(crate) const CONNECTOR: usize = 0;
+
+/// The components of a topology have been gathered, and nothing has been wired or started.
+pub(crate) struct Collected<'a> {
+    /// The components, the Connector first.
+    pub(crate) components: &'a [&'a dyn AnyState],
+}
+
+/// The wiring has been checked and found clean: the topology is to start.
+pub(crate) struct Accepted<'a> {
+    /// The components, the Connector first.
+    pub(crate) components: &'a [&'a dyn AnyState],
+    /// Each component's link, in the same order.
+    pub(crate) links: Vec<Link>,
+}
 
 /// A component is about to queue `copies` copies of a signal.
 pub(crate) struct Sending {

@@ -52,6 +52,7 @@ it is:
 | File | What it covers | `Connector` receivers |
 |---|---|---|
 | `wiring.rs` | registration and declared routes | none — never calls `connect()` |
+| `by_hand.rs` | components written without the `state` macro, and their links | one, `Knocker` |
 | `shutdown.rs` | stopping a topology | one |
 | `ordering.rs` | work queued before shutdown | one |
 | `draining.rs` | work in progress and `disconnecting` emits are finished | one |
@@ -67,6 +68,11 @@ it is:
 
 The unit tests in `objectspell/src/` are a binary of their own, with one `Connector` receiver
 (`Relay`, in `connector.rs`), so any other topology connected there must contain a `Relay`.
+
+One more rule for them. Only `lifecycle_signals_keep_their_place` may send `Connector.connected`,
+or any `Source` or `Relay` signal, through a real `Scheme`: its pause hook is global to the binary
+and blocks on those. So a test of a point's reaction to `Accepted` calls the point with a
+`Recorder`, and never triggers `Accepted` on a real scheme.
 
 Three more things worth knowing:
 

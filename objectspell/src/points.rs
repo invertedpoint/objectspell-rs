@@ -1,20 +1,77 @@
 //! The engine's points, one module each, and for tests a scheme that only records.
 //!
 //! The rules a topology is checked against are in `validation`, the sending of each signal to its
-//! queues in `delivery`, the Connector's own signals in `lifecycle`, the count of signals and the
-//! announcement of silence in `ledger`, the move from running to closed in `phase`, the emptying
-//! of a dead listener's queue in `drain`, and the lines on stderr in `report`.
+//! queues in `delivery`, the Connector's own signals in `lifecycle`, the starting of the listeners
+//! in `listeners`, the count of signals and the announcement of silence in `ledger`, the move from
+//! running to closed in `phase`, the emptying of a dead listener's queue in `drain`, and the lines
+//! on stderr in `report`.
 
 pub(crate) mod delivery;
 pub(crate) mod drain;
 pub(crate) mod ledger;
 pub(crate) mod lifecycle;
+pub(crate) mod listeners;
 pub(crate) mod phase;
 pub(crate) mod report;
 pub(crate) mod validation;
 
 #[cfg(test)]
+pub(crate) use part::Part;
+#[cfg(test)]
 pub(crate) use recorder::Recorder;
+
+#[cfg(test)]
+mod part {
+    use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
+
+    use crate::any_state::{AnyState, Facts};
+    use crate::link::{Link, LinkSlot};
+    use crate::listener::ListenerHandle;
+    use crate::signal::Signal;
+
+    /// Tests only: a component made by hand, for a point that is handed components.
+    pub(crate) struct Part {
+        facts: Facts,
+        /// Kept so that a test can tell this component's queue from another's.
+        pub(crate) sender: UnboundedSender<Signal>,
+        /// Where the link it is given goes.
+        pub(crate) slot: LinkSlot,
+        /// Whether it has a listener to start: an empty task.
+        listens: bool,
+    }
+
+    impl Part {
+        /// A component that listens to the channels in `hears`, and if there are none, to nothing.
+        pub(crate) fn new(name: &str, hears: &[&str]) -> Self {
+            let mut facts = Facts::new(name);
+            facts.channels = hears.iter().map(|channel| channel.to_string()).collect();
+            Self {
+                facts,
+                sender: unbounded_channel().0,
+                slot: LinkSlot::new(),
+                listens: !hears.is_empty(),
+            }
+        }
+    }
+
+    impl AnyState for Part {
+        fn facts(&self) -> &Facts {
+            &self.facts
+        }
+
+        fn queue(&self) -> Option<UnboundedSender<Signal>> {
+            Some(self.sender.clone())
+        }
+
+        fn take_link(&self, link: Link) {
+            self.slot.set(link);
+        }
+
+        fn start_listener(&self, _link: Link) -> Option<ListenerHandle> {
+            self.listens.then(|| ListenerHandle::spawn(async {}))
+        }
+    }
+}
 
 #[cfg(test)]
 mod recorder {

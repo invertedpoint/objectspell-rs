@@ -1,19 +1,58 @@
-//! The two rules of wiring: names are unique, and every receiver matches its channel.
+//! Validation: the two rules of wiring. Names are unique, and every receiver matches its channel.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crate::any_state::Facts;
+use crate::moments::Collected;
+use crate::omicron::On;
 use crate::wiring::WiringError;
 
-/// One mistake per name that an earlier component already took, in order.
+/// Checks a topology before it starts, and keeps the first mistake for whoever asked.
+pub(crate) struct Validation {
+    mistake: Mutex<Option<WiringError>>,
+}
+
+impl Validation {
+    /// A validation that has found nothing.
+    pub(crate) fn new() -> Self {
+        Self {
+            mistake: Mutex::new(None),
+        }
+    }
+
+    /// The first mistake found, which is forgotten.
+    pub(crate) fn take(&self) -> Option<WiringError> {
+        self.lock().take()
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Option<WiringError>> {
+        self.mistake.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl<S> On<Collected<'_>, S> for Validation {
+    fn on(&self, moment: &Collected<'_>, _scheme: &S) {
+        // The components are asked for their facts before the lock is taken.
+        let facts: Vec<&Facts> = moment
+            .components
+            .iter()
+            .map(|component| component.facts())
+            .collect();
+        let mistake = first_mistake(&facts);
+        *self.lock() = mistake;
+    }
+}
+
+/// One mistake per component whose name an earlier one already took, in order.
 pub(crate) fn names(facts: &[&Facts]) -> Vec<WiringError> {
     let mut seen = BTreeSet::new();
     let mut mistakes = Vec::new();
 
-    for facts in facts {
-        if !seen.insert(facts.name.as_str()) {
+    for component in facts {
+        if !seen.insert(component.name.as_str()) {
             mistakes.push(WiringError::DuplicateName {
-                name: facts.name.clone(),
+                name: component.name.clone(),
             });
         }
     }
@@ -23,23 +62,23 @@ pub(crate) fn names(facts: &[&Facts]) -> Vec<WiringError> {
 
 /// Every mistake of every receiver, component by component in the order given.
 ///
-/// A component's channels go in alphabetical order, and for each one an unknown channel is
-/// reported before the routes it misses. Names must be unique first (see [`first_mistake`]): the
+/// A component's channels go in alphabetical order. Each is either unknown, or checked for the
+/// routes it misses. Names must be unique first (see [`first_mistake`]): the
 /// map of what each channel sends is keyed by name.
 pub(crate) fn receivers(facts: &[&Facts]) -> Vec<WiringError> {
     let mut sent: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for facts in facts {
-        sent.insert(&facts.name, facts.routes.iter().copied().collect());
+    for component in facts {
+        sent.insert(&component.name, component.routes.iter().copied().collect());
     }
     let connected: Vec<String> = sent.keys().map(|name| name.to_string()).collect();
 
     let mut mistakes = Vec::new();
-    for facts in facts {
+    for component in facts {
         // `declared` is a `BTreeMap`, so its channels come sorted.
-        for (channel, handled) in &facts.declared {
+        for (channel, handled) in &component.declared {
             let Some(routes) = sent.get(channel.as_str()) else {
                 mistakes.push(WiringError::UnknownChannel {
-                    component: facts.name.clone(),
+                    component: component.name.clone(),
                     channel: channel.clone(),
                     connected: connected.clone(),
                 });
@@ -53,7 +92,7 @@ pub(crate) fn receivers(facts: &[&Facts]) -> Vec<WiringError> {
                 .collect();
             if !missing.is_empty() {
                 mistakes.push(WiringError::MissingRoutes {
-                    component: facts.name.clone(),
+                    component: component.name.clone(),
                     channel: channel.clone(),
                     missing,
                 });

@@ -253,28 +253,37 @@ pub fn state(_attr: TokenStream, item: TokenStream) -> TokenStream {
             ///
             /// Attaches every receiver written for it, then the built-in Connector receiver,
             /// which ends its listener on `disconnected`. Normally called for you by `connect()`.
-            pub fn into_state(self) -> Box<dyn objectspell::AnyState> {
-                let arc_self = std::sync::Arc::new(objectspell::tokio::sync::Mutex::new(self));
-                let arc_any = std::sync::Arc::clone(&arc_self) as std::sync::Arc<dyn std::any::Any + Send + Sync>;
+            pub fn into_state(mut self) -> Box<dyn objectspell::AnyState> {
                 let target_id = std::any::TypeId::of::<#name>();
-
-                let facts = if let Ok(mut lock) = arc_self.try_lock() {
-                    for reg in objectspell::inventory::iter::<objectspell::DispatcherRegistration> {
-                        if (reg.target_type)() == target_id {
-                            (reg.register)(&mut lock.state_core, std::sync::Arc::clone(&arc_any));
-                        }
+                // The name and what is sent: neither depends on the receivers.
+                let mut facts = objectspell::Facts::new(self.emitter_core.channel_name.clone());
+                facts.routes = objectspell::emitter_routes_of(target_id);
+                // A clone of the slot, so that the link can be set without the component's lock.
+                let slot = self.emitter_core.link_slot();
+                // The queue and the dispatchers leave the component, so its listener starts
+                // without its lock.
+                let mut core = std::mem::take(&mut self.state_core);
+                let component = std::sync::Arc::new(objectspell::tokio::sync::Mutex::new(self));
+                // Every receiver written for this component. The dispatchers hold the component
+                // and stay outside it, so one that is never started is still freed.
+                let arc_any = std::sync::Arc::clone(&component) as std::sync::Arc<dyn std::any::Any + Send + Sync>;
+                for reg in objectspell::inventory::iter::<objectspell::DispatcherRegistration> {
+                    if (reg.target_type)() == target_id {
+                        (reg.register)(&mut core, std::sync::Arc::clone(&arc_any));
                     }
-                    // After the hand-written receivers, so that on a shared route theirs runs first.
-                    let mut facts = objectspell::Facts::new(lock.emitter_core.channel_name.clone());
-                    facts.routes = objectspell::emitter_routes_of(target_id);
-                    facts.declared = lock.state_core.routes();
-                    lock.state_core.install_connector_receiver();
-                    facts.channels = lock.state_core.routes().into_keys().collect();
-                    facts
-                } else {
-                    panic!("newly created state cannot already be locked");
-                };
-                Box::new(#wrapper_name { inner: arc_self, facts })
+                }
+                // Read before the built-in receiver is there: only what was written is checked.
+                facts.declared = core.registered();
+                // After the hand-written receivers, so that on a shared route theirs runs first.
+                core.install_connector_receiver();
+                // Read after it: wiring must bring the built-in receiver its signals too.
+                facts.channels = core.registered().into_keys().collect();
+                Box::new(#wrapper_name {
+                    _component: component,
+                    facts,
+                    slot,
+                    core: std::sync::Mutex::new(core),
+                })
             }
         }
 
@@ -296,29 +305,32 @@ pub fn state(_attr: TokenStream, item: TokenStream) -> TokenStream {
 
         #[doc(hidden)]
         pub struct #wrapper_name {
-            pub inner: std::sync::Arc<objectspell::tokio::sync::Mutex<#name>>,
+            /// Never read: it keeps the component alive until `connect()` returns, even one that
+            /// listens to nothing.
+            _component: std::sync::Arc<objectspell::tokio::sync::Mutex<#name>>,
             facts: objectspell::Facts,
+            slot: objectspell::LinkSlot,
+            core: std::sync::Mutex<objectspell::StateCore>,
         }
 
-        #[objectspell::async_trait]
+        impl #wrapper_name {
+            fn core(&self) -> std::sync::MutexGuard<'_, objectspell::StateCore> {
+                self.core.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+            }
+        }
+
         impl objectspell::AnyState for #wrapper_name {
-            async fn start_listener(&self, topology: &objectspell::Topology) -> Option<objectspell::ListenerHandle> {
-                self.inner.lock().await.state_core.spawn_listener(topology)
-            }
-            async fn sender(&self) -> Option<objectspell::tokio::sync::mpsc::UnboundedSender<objectspell::Signal>> {
-                let lock = self.inner.lock().await;
-                Some(lock.state_core.sender())
-            }
             fn facts(&self) -> &objectspell::Facts {
                 &self.facts
             }
-            async fn broadcast(&self, signal: objectspell::Signal) {
-                let lock = self.inner.lock().await;
-                lock.emitter_core.broadcast(signal);
+            fn queue(&self) -> Option<objectspell::tokio::sync::mpsc::UnboundedSender<objectspell::Signal>> {
+                Some(self.core().sender())
             }
-            async fn connect_receiver(&self, sender: objectspell::tokio::sync::mpsc::UnboundedSender<objectspell::Signal>, topology: &objectspell::Topology) {
-                let mut lock = self.inner.lock().await;
-                lock.emitter_core.connect(sender, topology);
+            fn take_link(&self, link: objectspell::Link) {
+                self.slot.set(link);
+            }
+            fn start_listener(&self, link: objectspell::Link) -> Option<objectspell::ListenerHandle> {
+                self.core().spawn_listener(link)
             }
         }
     };

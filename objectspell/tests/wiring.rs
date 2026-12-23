@@ -5,8 +5,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use objectspell::Topology;
-
 #[objectspell::emitter]
 pub trait Pinger {
     async fn ping(value: String);
@@ -37,12 +35,11 @@ fn a_receiver_declared_in_a_test_binary_is_registered() {
     );
 }
 
-#[tokio::test]
-async fn a_component_that_listens_to_nothing_gets_no_listener() {
+#[test]
+fn a_component_that_listens_to_nothing_has_no_channels() {
     let pinger = Pinger::default().into_state();
 
     assert!(pinger.facts().channels.is_empty());
-    assert!(pinger.start_listener(&Topology::new()).await.is_none());
 }
 
 #[test]

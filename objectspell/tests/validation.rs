@@ -3,6 +3,7 @@
 //! These call `validate` directly rather than `connect()`, so a broken topology needs no
 //! shutdown path and no `Connector` receiver.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use objectspell::wiring::{validate, WiringError};
@@ -92,6 +93,17 @@ impl Zebra for Confused {
 
 #[objectspell::receiver]
 impl Source for Confused {
+    async fn first(&self) {}
+}
+
+/// Holds a resource, and has a receiver that no topology can satisfy.
+#[objectspell::state]
+pub struct Guest {
+    pub _resource: Arc<()>,
+}
+
+#[objectspell::receiver]
+impl Sauce for Guest {
     async fn first(&self) {}
 }
 
@@ -276,4 +288,22 @@ async fn both_checks_are_made_for_one_receiver_before_the_next() {
         WiringError::MissingRoutes { ref component, ref channel, .. }
             if component == "Confused" && channel == "Source"
     ));
+}
+
+/// A component that is never started must still be freed, with all it holds.
+#[tokio::test]
+async fn a_rejected_topology_drops_its_components() {
+    let resource = Arc::new(());
+
+    let error = tokio::time::timeout(
+        Duration::from_secs(10),
+        objectspell::Connector::new()
+            .connect((Source::default(), Guest::init(Arc::clone(&resource)))),
+    )
+    .await
+    .expect("a rejected topology returns at once")
+    .unwrap_err();
+
+    assert!(matches!(error, WiringError::UnknownChannel { .. }));
+    assert_eq!(Arc::strong_count(&resource), 1);
 }

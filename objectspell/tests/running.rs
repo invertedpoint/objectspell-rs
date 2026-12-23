@@ -242,3 +242,28 @@ async fn dropping_connect_leaves_the_components_running() {
     .await
     .expect("Ping and Pong kept going after connect() was dropped");
 }
+
+/// With `connect()` gone, whoever finds the silence still sends `disconnected`.
+#[tokio::test]
+async fn a_dropped_connect_still_ends_with_disconnected() {
+    let go = Arc::new(Notify::new());
+    let seen = log();
+
+    let outcome = tokio::time::timeout(
+        Duration::from_millis(50),
+        Connector::new().connect((Starter::init(go.clone()), First::init(seen.clone()))),
+    )
+    .await;
+    assert!(outcome.is_err(), "nothing ended the topology yet");
+
+    go.notify_one();
+    let ended = tokio::time::timeout(Duration::from_secs(10), async {
+        while entries(&seen).len() < 3 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await;
+
+    assert!(ended.is_ok(), "First heard only {:?}", entries(&seen));
+    assert_eq!(entries(&seen), ["connected", "started", "disconnected"]);
+}

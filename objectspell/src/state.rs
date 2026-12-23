@@ -4,10 +4,11 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc;
 
+use crate::link::Link;
 use crate::listener::ListenerHandle;
+use crate::moments::Missing;
 use crate::receiver::SignalDispatcher;
 use crate::signal::Signal;
-use crate::topology::{Count, Topology};
 
 /// Dispatchers indexed by the channel they listen to, then by the route they handle.
 ///
@@ -79,28 +80,26 @@ impl SignalDispatcher for StopListening {
     }
 }
 
-/// A listener's queue, and the count of what the listener has finished.
+/// A listener's queue, and the link it reports through.
 ///
 /// If the listener panics, the component dies as it always has, but the topology must not wait
-/// for it. Dropped while panicking, this closes the queue, counts the signal in hand, and
-/// hands the queue to the topology, whose `changed()` receives what is left in it, and what a
-/// send that was already under way still pushes, until tokio says the queue is closed and
-/// nothing is on its way. A drain here would miss that last send, which can pass tokio's
-/// closed check before the queue is closed and push only after it has been drained.
+/// for it. Dropped while panicking, this closes the queue and hands it over through the link,
+/// saying whether a signal was in hand. What is left in it, and what a send that was already
+/// under way still pushes, is then received and counted as handled, until tokio says the queue
+/// is closed and nothing is on its way. A drain here would miss that last send, which can pass
+/// tokio's closed check before the queue is closed and push only after it has been drained.
 struct Queue {
     rx: Option<mpsc::UnboundedReceiver<Signal>>,
-    handled: Arc<Count>,
-    topology: Topology,
+    link: Link,
     /// A signal has been received and not yet counted.
     in_hand: bool,
 }
 
 impl Queue {
-    fn new(rx: mpsc::UnboundedReceiver<Signal>, handled: Arc<Count>, topology: Topology) -> Self {
+    fn new(rx: mpsc::UnboundedReceiver<Signal>, link: Link) -> Self {
         Self {
             rx: Some(rx),
-            handled,
-            topology,
+            link,
             in_hand: false,
         }
     }
@@ -112,16 +111,11 @@ impl Queue {
         signal
     }
 
-    /// The signal in hand is done: count it, and poke the Connector if the queue has run dry
-    /// while the topology is stopping.
+    /// The signal in hand is done: count it.
     fn finish(&mut self) {
         self.in_hand = false;
-        self.handled.add(1);
-
-        // The flag first: it changes once per run, while `is_empty()` reads lines that senders
-        // write, so a signal should only pay for it once the topology is stopping.
-        if self.topology.is_stopping() && self.rx.as_ref().is_none_or(|rx| rx.is_empty()) {
-            self.topology.wake();
+        if let Some(rx) = &self.rx {
+            self.link.handled(rx);
         }
     }
 }
@@ -138,10 +132,7 @@ impl Drop for Queue {
 
         // Later sends fail and take their count back.
         rx.close();
-        if self.in_hand {
-            self.handled.add(1);
-        }
-        self.topology.hand_over(rx, Arc::clone(&self.handled));
+        self.link.died(rx, self.in_hand);
     }
 }
 
@@ -152,8 +143,8 @@ impl Drop for Queue {
 /// - Its dispatchers, indexed by channel and route, for routing signals to handlers
 /// - A stop flag, set by `disconnected`, the last signal of a topology
 ///
-/// Once started, its listener counts every signal it has finished in the [`Topology`], so that
-/// the Connector can tell when nothing is queued and no handler runs.
+/// Once started, its listener reports through its [`Link`] every signal it has finished, so that
+/// the topology can tell when nothing is queued and no handler runs.
 pub struct StateCore {
     rx: Option<mpsc::UnboundedReceiver<Signal>>,
     tx: mpsc::UnboundedSender<Signal>,
@@ -200,8 +191,9 @@ impl StateCore {
     ///
     /// Read before [`install_connector_receiver`](StateCore::install_connector_receiver), it
     /// gives only what was written for the component. Read after, it also holds the built-in
-    /// Connector receiver, so its keys are the channels the component listens to.
-    pub fn routes(&self) -> BTreeMap<String, BTreeSet<String>> {
+    /// Connector receiver, so its keys are the channels the component listens to. It is empty
+    /// once the listener has started, because the dispatchers move into the listener.
+    pub fn registered(&self) -> BTreeMap<String, BTreeSet<String>> {
         self.dispatchers
             .iter()
             .map(|(channel, routes)| (channel.clone(), routes.keys().cloned().collect()))
@@ -229,12 +221,11 @@ impl StateCore {
 
     /// Start the listener loop, unless this State listens to nothing.
     ///
-    /// The listener takes a count in `topology` and adds one to it for every signal it has
-    /// finished, after the handlers have returned. Returns `None` for a State with no
-    /// receivers. Such a State holds a sender to its own queue for as long as it is connected,
-    /// so a listener started for it would never end and would keep the whole topology from
-    /// shutting down.
-    pub fn spawn_listener(&mut self, topology: &Topology) -> Option<ListenerHandle> {
+    /// The listener reports through `link` every signal it has finished, after the handlers have
+    /// returned. Returns `None` for a State with no receivers. Such a State holds a sender to its
+    /// own queue for as long as it is connected, so a listener started for it would never end and
+    /// would keep the whole topology from shutting down.
+    pub fn spawn_listener(&mut self, link: Link) -> Option<ListenerHandle> {
         if self.dispatchers.is_empty() {
             return None;
         }
@@ -242,11 +233,9 @@ impl StateCore {
         let rx = self.rx.take()?;
         let dispatchers = std::mem::take(&mut self.dispatchers);
         let is_stopped = Arc::clone(&self.is_stopped);
-        let handled = topology.listener();
-        let topology = topology.clone();
 
         Some(ListenerHandle::spawn(async move {
-            Self::listen(rx, dispatchers, is_stopped, handled, topology).await;
+            Self::listen(rx, dispatchers, is_stopped, link).await;
         }))
     }
 
@@ -254,9 +243,9 @@ impl StateCore {
     ///
     /// The stop flag is read between signals, never during one: a handler that is already
     /// running always finishes, and everything queued ahead of `disconnected` is handled
-    /// before the loop ends. Each signal is counted once its handlers have returned, so what
-    /// they emit is counted first. Once the topology is stopping, a queue that runs dry pokes
-    /// the Connector, which then checks whether the topology is silent.
+    /// before the loop ends. Each signal runs every handler registered for it, in registration
+    /// order, or is reported as unrouted. It is counted once those handlers have returned, so
+    /// what they emit is counted first.
     ///
     /// The queue sits in a [`Queue`] guard, so that a handler which panics cannot keep the
     /// topology from falling silent.
@@ -264,40 +253,40 @@ impl StateCore {
         rx: mpsc::UnboundedReceiver<Signal>,
         dispatchers: Dispatchers,
         is_stopped: Arc<AtomicBool>,
-        handled: Arc<Count>,
-        topology: Topology,
+        link: Link,
     ) {
-        let mut queue = Queue::new(rx, handled, topology);
+        let mut queue = Queue::new(rx, link);
 
         while !is_stopped.load(Ordering::Relaxed) {
             let Some(signal) = queue.recv().await else {
                 break;
             };
 
-            Self::dispatch(&dispatchers, &signal).await;
+            match handlers(&dispatchers, &signal) {
+                Ok(handlers) => {
+                    for handler in handlers {
+                        handler.dispatch(&signal).await;
+                    }
+                }
+                Err(missing) => queue.link.unrouted(&signal, missing),
+            }
 
+            // Dropped before it is counted: counting may find silence and close the topology,
+            // and a parameter's own `Drop` may emit.
+            drop(signal);
             queue.finish();
         }
     }
+}
 
-    /// Run every handler registered for the signal, in registration order.
-    ///
-    /// A signal nobody handles is reported on stderr and otherwise ignored.
-    async fn dispatch(dispatchers: &Dispatchers, signal: &Signal) {
-        let Some(routes) = dispatchers.get(&signal.channel) else {
-            eprintln!("No receiver found for channel: {}", signal.channel);
-            return;
-        };
-
-        let Some(handlers) = routes.get(&signal.route) else {
-            eprintln!("No handler found for {}.{}", signal.channel, signal.route);
-            return;
-        };
-
-        for handler in handlers {
-            handler.dispatch(signal).await;
-        }
-    }
+/// The handlers registered for the signal, or what was missing.
+fn handlers<'a>(
+    dispatchers: &'a Dispatchers,
+    signal: &Signal,
+) -> Result<&'a [Box<dyn SignalDispatcher>], Missing> {
+    let routes = dispatchers.get(&signal.channel).ok_or(Missing::Channel)?;
+    let handlers = routes.get(&signal.route).ok_or(Missing::Route)?;
+    Ok(handlers)
 }
 
 impl Default for StateCore {
@@ -309,6 +298,7 @@ impl Default for StateCore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scheme::Scheme;
 
     /// Stands in for a dispatcher the `receiver` macro would generate.
     struct Probe;
@@ -339,8 +329,9 @@ mod tests {
         let mut core = StateCore::new();
         core.install_connector_receiver();
 
-        assert!(core.routes().is_empty());
-        assert!(core.spawn_listener(&Topology::new()).is_none());
+        assert!(core.registered().is_empty());
+        let link = Link::new(&Arc::new(Scheme::new(1)), 0);
+        assert!(core.spawn_listener(link).is_none());
     }
 
     #[test]

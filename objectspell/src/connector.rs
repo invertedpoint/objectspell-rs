@@ -1,4 +1,7 @@
 // Connector module.
+use crate::moments::{Accepted, Collected};
+use crate::omicron::Trigger;
+use crate::scheme::Topology;
 use crate::AnyState;
 
 /// What `connect()` accepts: a component, or a tuple of up to sixteen of them.
@@ -42,11 +45,13 @@ impl Connectable for () {
 
 #[objectspell::emitter]
 pub trait Connector {
-    /// `connect()` emits this by name, so nothing calls the method.
+    /// The lifecycle point emits this by name, so nothing calls the method.
     #[allow(dead_code)]
     pub(crate) async fn connected();
+    /// The lifecycle point emits this by name, so nothing calls the method.
+    #[allow(dead_code)]
     pub(crate) async fn disconnecting();
-    /// `connect()` emits this by name, so nothing calls the method.
+    /// The lifecycle point emits this by name, so nothing calls the method.
     #[allow(dead_code)]
     pub(crate) async fn disconnected();
 }
@@ -55,8 +60,8 @@ pub trait Connector {
 ///
 /// `connect` checks the wiring, queues `connected`, and starts every component. It does not
 /// return until the topology has shut down, so it is normally the whole program.
-/// [`disconnect`](Connector::disconnect) announces the end, and `connect` returns once the
-/// topology is silent and every `disconnected` handler has returned.
+/// [`disconnect`](Connector::disconnect) announces the end with `disconnecting`. Once the topology
+/// is silent, `disconnected` goes out, and `connect` returns after that signal's handlers.
 #[objectspell::state]
 pub struct Connector {}
 
@@ -73,85 +78,40 @@ impl Connector {
     ///
     /// Does not return until the topology has shut down, so it is normally the whole program.
     /// That is when [`disconnect`](Connector::disconnect) has been called and the topology has
-    /// fallen silent: no signal is queued and no handler runs. `connect` then emits
-    /// `disconnected`, the last signal, and returns once every handler of it has returned.
-    /// A topology that never falls silent never ends, and there is no time limit.
+    /// fallen silent: no signal is queued and no handler runs. Whoever finds that silence sends
+    /// `disconnected`, the last signal, and `connect` returns once every handler of it has
+    /// returned. A topology that never falls silent never ends, and there is no time limit.
     ///
     /// `connected` is queued before any listener starts, so it is first in every queue. A
     /// topology whose wiring is wrong is rejected before anything starts, and one with no
     /// listener at all returns at once.
-    pub async fn connect<C: Connectable>(
-        mut self,
-        states_tuple: C,
-    ) -> Result<(), crate::WiringError> {
-        // The Connector's own emitter may still send once the topology is closed, because that
-        // is how `disconnected` goes out.
-        self.emitter_core.mark_lifecycle();
-        let connector = self.into_state();
+    ///
+    /// Dropping the future stops nothing: the listeners keep running, and `disconnected` still
+    /// goes out if the topology is later disconnected and falls silent.
+    pub async fn connect<C: Connectable>(self, components: C) -> Result<(), crate::WiringError> {
+        // The Connector comes first: the points know its signals by that.
+        let mut states = vec![self.into_state()];
+        components.into_states(&mut states);
+        // `states` keeps every component alive until this returns.
+        let components: Vec<&dyn AnyState> = states.iter().map(|state| state.as_ref()).collect();
+        let topology = Topology::new(&components);
 
-        let mut states_vec = Vec::new();
-        states_tuple.into_states(&mut states_vec);
-
-        let mut states_slice_vec: Vec<&dyn AnyState> = vec![connector.as_ref()];
-        states_slice_vec.extend(states_vec.iter().map(|s| s.as_ref()));
-        let states_slice = states_slice_vec.as_slice();
-
-        // 0. Nothing has been wired or started yet, so a rejected topology leaves no trace.
-        crate::wiring::validate(states_slice).await?;
-
-        // 1. Collect all senders and channel names for receivers
-        let mut receiver_info = Vec::new();
-        for state in states_slice {
-            if let Some(tx) = state.sender().await {
-                let channels = &state.facts().channels;
-                receiver_info.push((tx, channels));
-            }
+        // Check. Nothing has been wired or started yet, so a rejected topology leaves no trace.
+        topology.trigger(Collected {
+            components: &components,
+        });
+        if let Some(mistake) = topology.verdict() {
+            return Err(mistake);
         }
 
-        // 2. Wire all senders to all compatible emitters, as one topology
-        let topology = crate::Topology::new();
-        for state in states_slice {
-            let emitter_name = &state.facts().name;
-            for (tx, channels) in &receiver_info {
-                if channels.contains(emitter_name) {
-                    state.connect_receiver(tx.clone(), &topology).await;
-                }
-            }
-        }
+        // Link the queues, queue `connected`, and start the listeners.
+        let links = topology.links();
+        topology.trigger(Accepted {
+            components: &components,
+            links,
+        });
 
-        // 3. Trigger "connected" lifecycle event on the Connector. It is queued before any
-        // listener starts, so it is first in every queue.
-        let channel = connector.facts().name.clone();
-        connector
-            .broadcast(crate::Signal::new(channel.clone(), "connected"))
-            .await;
-
-        // 4. Start listeners
-        let mut handles = Vec::new();
-        for state in states_slice {
-            if let Some(handle) = state.start_listener(&topology).await {
-                handles.push(handle);
-            }
-        }
-
-        // 5. Wait until `disconnect()` has been called and nothing is left in flight. With no
-        // listener nothing ever runs, so there is nothing to wait for.
-        if !handles.is_empty() {
-            while !(topology.is_stopping() && topology.is_quiet()) {
-                topology.changed().await;
-            }
-        }
-
-        // 6. Close the topology, emit "disconnected", and wait for every handler of it.
-        topology.close();
-        connector
-            .broadcast(crate::Signal::new(channel, "disconnected"))
-            .await;
-
-        for handle in handles {
-            handle.finished().await;
-        }
-
+        topology.finished().await;
         Ok(())
     }
 
@@ -159,21 +119,15 @@ impl Connector {
     ///
     /// This stops nothing. Every component is still connected, handles what is queued and what
     /// is emitted from now on, and hears what the others emit, `disconnecting` handlers
-    /// included. [`connect`](Connector::connect) emits `disconnected` once the topology is
-    /// silent, and returns after that signal's handlers. Stop whatever brings work in from
-    /// outside (servers, timers, spawned tasks) in a `disconnecting` handler.
+    /// included. `disconnected` goes out once the topology is silent, and
+    /// [`connect`](Connector::connect) returns after that signal's handlers. Stop whatever brings
+    /// work in from outside (servers, timers, spawned tasks) in a `disconnecting` handler.
     ///
     /// It acts once: a second call, from anywhere, does nothing.
     pub async fn disconnect(&self) {
-        let Some(topology) = self.emitter_core.topology() else {
-            return;
-        };
-
-        if topology.stop() {
-            self.disconnecting().await;
+        if let Some(link) = self.emitter_core.link() {
+            link.stop_asked();
         }
-
-        topology.wake();
     }
 }
 

@@ -11,8 +11,8 @@
 //! [`Connector`] wires a topology, queues `connected`, and starts it. It returns once the
 //! topology has shut down. That starts when something calls [`Connector::disconnect`], which
 //! announces it with `disconnecting` and stops nothing. Once nothing is queued and no handler is
-//! running, `connect()` emits `disconnected`, the last signal, and returns once its handlers have
-//! returned.
+//! running, whoever finds that silence sends `disconnected`, the last signal. `connect()` returns
+//! once its handlers have returned.
 //!
 //! # Example
 //!
@@ -88,26 +88,20 @@ pub mod emitter;
 #[cfg(feature = "serde")]
 pub mod encoding;
 /// A component's handle on the library's internals.
-#[allow(dead_code)]
 pub mod link;
 /// Running a listener on this target's executor.
 pub mod listener;
-#[allow(dead_code)]
 mod moments;
 /// The core that objectspell's internals are built on: two traits for points and schemes.
 pub mod omicron;
-#[allow(dead_code)]
 mod points;
 /// The receiving half of a component.
 pub mod receiver;
-#[allow(dead_code)]
 mod scheme;
 /// What travels between components.
 pub mod signal;
 /// A component's queue, listener, and dispatch.
 pub mod state;
-/// Telling when a topology has fallen silent.
-pub mod topology;
 /// Checking a topology before it starts.
 pub mod wiring;
 
@@ -121,7 +115,6 @@ pub use listener::ListenerHandle;
 pub use receiver::SignalDispatcher;
 pub use signal::Signal;
 pub use state::StateCore;
-pub use topology::Topology;
 pub use wiring::WiringError;
 
 pub use connector::Connector;

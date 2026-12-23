@@ -7,8 +7,10 @@
 
 use std::fmt;
 
-use crate::any_state::{AnyState, Facts};
-use crate::points::validation::first_mistake;
+use crate::any_state::AnyState;
+use crate::moments::Collected;
+use crate::omicron::Trigger;
+use crate::scheme::Topology;
 
 /// A topology that cannot work, found before anything starts.
 pub enum WiringError {
@@ -87,10 +89,8 @@ impl std::error::Error for WiringError {}
 
 /// Check a topology. Returns the first mistake found, or `Ok(())` if there is none.
 pub async fn validate(states: &[&dyn AnyState]) -> Result<(), WiringError> {
-    let facts: Vec<&Facts> = states.iter().map(|state| state.facts()).collect();
-
-    match first_mistake(&facts) {
-        Some(mistake) => Err(mistake),
-        None => Ok(()),
-    }
+    // A topology of its own, which is only checked: nothing is wired or started.
+    let topology = Topology::new(states);
+    topology.trigger(Collected { components: states });
+    topology.verdict().map_or(Ok(()), Err)
 }

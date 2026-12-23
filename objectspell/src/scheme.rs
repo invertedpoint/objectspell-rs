@@ -4,6 +4,10 @@
 //! moment, and the list here says who hears it. The order of a list is the order of the reactions,
 //! and a moment triggered inside one is handled completely before the next point in the list runs.
 //!
+//! A topology starts like this. `connect()` triggers `Collected`, and validation checks the
+//! wiring. If it finds no mistake, `connect()` triggers `Accepted`: delivery links the queues,
+//! lifecycle emits `connected`, and listeners starts them.
+//!
 //! A topology stops like this. `StopAsked` moves phase to stopping, and phase triggers `Stopping`:
 //! lifecycle emits `disconnecting`, and the ledger starts to look for silence. Once everything
 //! sent has been handled the ledger triggers `Quiet`, and phase closes the topology and triggers
@@ -11,22 +15,31 @@
 //! `disconnected`. A listener that dies triggers `ListenerDied`, so that silence does not wait for
 //! it.
 
+use std::sync::Arc;
+
+use crate::any_state::AnyState;
+use crate::link::Link;
 use crate::moments::{
-    Closed, Emitted, Handled, ListenerDied, NotSent, Quiet, Refused, Sending, Sent, StopAsked,
-    Stopping, Unrouted,
+    Accepted, Closed, Collected, Emitted, Handled, ListenerDied, NotSent, Quiet, Refused, Sending,
+    Sent, StopAsked, Stopping, Unrouted,
 };
 use crate::omicron::{On, Trigger};
 use crate::points::delivery::Delivery;
 use crate::points::drain::Drain;
 use crate::points::ledger::Ledger;
 use crate::points::lifecycle::Lifecycle;
+use crate::points::listeners::Listeners;
 use crate::points::phase::Phase;
 use crate::points::report::Report;
+use crate::points::validation::Validation;
+use crate::wiring::WiringError;
 
 /// Every point of one topology.
 pub(crate) struct Scheme {
+    pub(crate) validation: Validation,
     pub(crate) delivery: Delivery,
     pub(crate) lifecycle: Lifecycle,
+    pub(crate) listeners: Listeners,
     pub(crate) ledger: Ledger,
     pub(crate) phase: Phase,
     pub(crate) drain: Drain,
@@ -37,13 +50,92 @@ impl Scheme {
     /// The points of a topology of `components` components, none of them wired yet.
     pub(crate) fn new(components: usize) -> Self {
         Self {
+            validation: Validation::new(),
             delivery: Delivery::new(),
             lifecycle: Lifecycle,
+            listeners: Listeners::new(),
             ledger: Ledger::new(components),
             phase: Phase::new(),
             drain: Drain::new(),
             report: Report,
         }
+    }
+}
+
+/// What `connect()` and `validate()` hold: the scheme of a topology of their own. It triggers only
+/// `Collected` and `Accepted`, and reads back what they need to return.
+pub(crate) struct Topology {
+    scheme: Arc<Scheme>,
+    components: usize,
+}
+
+impl Topology {
+    /// A topology of these components, none of them wired yet.
+    pub(crate) fn new(components: &[&dyn AnyState]) -> Self {
+        Self {
+            scheme: Arc::new(Scheme::new(components.len())),
+            components: components.len(),
+        }
+    }
+
+    /// The first mistake validation found, if any.
+    pub(crate) fn verdict(&self) -> Option<WiringError> {
+        self.scheme.validation.take()
+    }
+
+    /// A link for each component, in component order.
+    pub(crate) fn links(&self) -> Vec<Link> {
+        (0..self.components)
+            .map(|component| Link::new(&self.scheme, component))
+            .collect()
+    }
+
+    /// Wait for the close, then for every listener, then for every task drain started.
+    ///
+    /// The close comes first because listeners can all die before anyone calls `disconnect()`, and
+    /// `connect()` waits for that call. With no listener nothing ever runs, so there is nothing to
+    /// wait for. A dying listener starts its drain task before its own handle resolves, so none is
+    /// missed.
+    pub(crate) async fn finished(&self) {
+        let listeners = self.scheme.listeners.take();
+        if listeners.is_empty() {
+            return;
+        }
+        self.scheme.phase.closed().await;
+        for listener in listeners {
+            listener.finished().await;
+        }
+        for task in self.scheme.drain.take() {
+            task.finished().await;
+        }
+    }
+}
+
+impl Trigger<Collected<'_>> for Topology {
+    fn trigger(&self, moment: Collected<'_>) {
+        self.scheme.trigger(moment);
+    }
+}
+
+impl Trigger<Accepted<'_>> for Topology {
+    fn trigger(&self, moment: Accepted<'_>) {
+        self.scheme.trigger(moment);
+    }
+}
+
+// Checking and starting.
+
+impl Trigger<Collected<'_>> for Scheme {
+    fn trigger(&self, moment: Collected<'_>) {
+        self.validation.on(&moment, self);
+    }
+}
+
+impl Trigger<Accepted<'_>> for Scheme {
+    fn trigger(&self, moment: Accepted<'_>) {
+        self.delivery.on(&moment, self); // 1. queues for each emitter, a link for each component
+        self.lifecycle.on(&moment, self); // 2. `connected`, first in every queue
+        self.listeners.on(&moment, self); // 3. only then do the listeners start
     }
 }
 

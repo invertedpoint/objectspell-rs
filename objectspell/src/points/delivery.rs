@@ -6,14 +6,14 @@ use std::sync::OnceLock;
 
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::moments::{Closed, Emitted, NotSent, Refused, Sending, Sent, CONNECTOR};
+use crate::moments::{Accepted, Closed, Emitted, NotSent, Refused, Sending, Sent, CONNECTOR};
 use crate::omicron::{On, Trigger};
 use crate::signal::Signal;
 
 /// Knows each component's queues, and sends a signal to all of them.
 ///
-/// After the close only the Connector's own signals, `disconnecting` and `disconnected`, still go
-/// out; every other emitter is refused.
+/// After the close only the Connector's signals still go out, which is how `disconnected` reaches
+/// the listeners. Every other emitter is refused.
 pub(crate) struct Delivery {
     queues: OnceLock<Vec<Vec<UnboundedSender<Signal>>>>,
     closed: AtomicBool,
@@ -28,10 +28,11 @@ impl Delivery {
         }
     }
 
-    /// Set the queues: one list per component, the senders of the listeners to its signals. Set
-    /// once; a second call does nothing.
+    /// Set the queues: one list per component, the senders of the listeners to its signals. They
+    /// are set once: a second call is a mistake in this crate, and changes nothing.
     pub(crate) fn wire(&self, queues: Vec<Vec<UnboundedSender<Signal>>>) {
-        let _ = self.queues.set(queues);
+        let first = self.queues.set(queues).is_ok();
+        debug_assert!(first, "delivery is wired once");
     }
 
     /// The queues of component `from`: empty before `wire`.
@@ -40,6 +41,38 @@ impl Delivery {
             .get()
             .and_then(|all| all.get(from))
             .map_or(&[], Vec::as_slice)
+    }
+}
+
+impl<S> On<Accepted<'_>, S> for Delivery {
+    fn on(&self, moment: &Accepted<'_>, _scheme: &S) {
+        let listeners: Vec<_> = moment
+            .components
+            .iter()
+            .filter_map(|component| Some((component.queue()?, &component.facts().channels)))
+            .collect();
+
+        // For each emitter, the queues of the components that listen to its name, in component
+        // order.
+        let queues = moment
+            .components
+            .iter()
+            .map(|emitter| {
+                let name = &emitter.facts().name;
+                listeners
+                    .iter()
+                    .filter(|(_, channels)| channels.contains(name))
+                    .map(|(queue, _)| queue.clone())
+                    .collect()
+            })
+            .collect();
+
+        // Wired before any link is handed out: a component's own task may emit as soon as it
+        // has one.
+        self.wire(queues);
+        for (component, link) in moment.components.iter().zip(&moment.links) {
+            component.take_link(link.clone());
+        }
     }
 }
 
@@ -92,13 +125,17 @@ where
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    use std::sync::Arc;
 
     use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
     use super::Delivery;
-    use crate::moments::{Closed, Emitted, NotSent, Refused, Sending, Sent, CONNECTOR};
+    use crate::any_state::AnyState;
+    use crate::link::Link;
+    use crate::moments::{Accepted, Closed, Emitted, NotSent, Refused, Sending, Sent, CONNECTOR};
     use crate::omicron::{On, Trigger};
-    use crate::points::Recorder;
+    use crate::points::{Part, Recorder};
+    use crate::scheme::Scheme;
     use crate::signal::Signal;
 
     fn opened(from: usize) -> Emitted {
@@ -114,6 +151,45 @@ mod tests {
 
     fn dead() -> UnboundedSender<Signal> {
         unbounded_channel().0
+    }
+
+    #[test]
+    fn each_emitter_gets_its_listeners_queues_in_component_order() {
+        let parts = [
+            Part::new("Connector", &["Gate"]),
+            Part::new("Gate", &[]),
+            Part::new("Left", &["Gate", "Connector"]),
+            Part::new("Right", &["Gate", "Connector"]),
+        ];
+        let components: Vec<&dyn AnyState> =
+            parts.iter().map(|part| part as &dyn AnyState).collect();
+        let scheme = Arc::new(Scheme::new(parts.len()));
+        let links = (0..parts.len())
+            .map(|number| Link::new(&scheme, number))
+            .collect();
+
+        let delivery = Delivery::new();
+        delivery.on(
+            &Accepted {
+                components: &components,
+                links,
+            },
+            &Recorder::default(),
+        );
+
+        let are = |from: usize, listeners: &[usize]| {
+            let queues = delivery.queues(from);
+            queues.len() == listeners.len()
+                && queues
+                    .iter()
+                    .zip(listeners)
+                    .all(|(queue, &number)| queue.same_channel(&parts[number].sender))
+        };
+        assert!(are(1, &[0, 2, 3]), "Gate's listeners, in component order");
+        assert!(are(0, &[2, 3]), "the Connector's listeners");
+        for (number, part) in parts.iter().enumerate() {
+            assert_eq!(part.slot.get().map(Link::component), Some(number));
+        }
     }
 
     #[test]
