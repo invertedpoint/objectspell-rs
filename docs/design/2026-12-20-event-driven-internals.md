@@ -8,10 +8,12 @@ no change. Their topologies do what they did, apart from the mistakes of 0.2.0 t
 lists under "Fixed". Two public modules are new: `objectspell::omicron`, the small core that the
 internals are built on, and `objectspell::link`. `objectspell::topology` is gone.
 
-Both conditions set below were met. On average over four rounds, every benchmark case is inside its
-limit: a signal costs 2 to 22% less than in 0.2.0, starting takes 3 to 12% less time, and stopping
-takes about the same (see "What it measured"). portalcraft-rs has tried the core, and the two traits
-needed no change (see "omicron for other libraries").
+This document sets two conditions for the release. The first was met: portalcraft-rs has tried the
+core, and the two traits needed no change (see "omicron for other libraries"). The second, the
+benchmark, was met on average over four rounds: a signal costs 2 to 22% less than in 0.2.0, starting
+takes 3 to 10% less time, and stopping takes about the same. By the letter of the benchmark's rule,
+one case failed: in the first two rounds, stopping 10 components was about 1 and 2 µs over its limit
+(see "What it measured").
 
 [portalcraft-rs](https://github.com/invertedpoint/portalcraft-rs) implements `AnyState` by hand, and
 its next version is built on omicron too. It moves onto both in one release, so its users meet one
@@ -52,8 +54,7 @@ way for a listener to end, and a wind-down of its own.
 - One model inside and out: points talk the way components do, in one direction, wired in one
   place.
 - `connect()` and `disconnect()` short enough to read at a glance.
-- New behaviour, such as error reporting or tracing, added as one more point rather than one
-  more step.
+- New behaviour, such as tracing, added as one more point rather than one more step.
 - The core, *omicron*, public and reusable. portalcraft-rs builds its own points on it in its
   next version, and other related libraries can too.
 
@@ -333,8 +334,8 @@ Three Rust details belong in omicron's docs.
 as `On<Handled<'_>, S>` does above, and so does the same moment in the method below it. Leaving it
 out there compiles, but the `rust_2018_idioms` lints warn about it, and other libraries will copy
 these docs. In a bound, `'_` is not allowed (E0637). A lifetime on the impl fails as soon as the
-borrow is shorter than that lifetime: with E0597 for a local, and with an error that has no code
-("lifetime may not live long enough") for a borrow of the lent moment, which is delivery's case. The
+borrow is shorter than that lifetime: with E0597 for a local, which is delivery's case, and with an
+error that has no code ("lifetime may not live long enough") for a borrow of the lent moment. The
 form that works reads "for any borrow, however short". Delivery needs it, because `Sent` and
 `Refused` lend the signal rather than clone it for each copy:
 
@@ -650,7 +651,7 @@ ledger's own `stopping` is a new write, but it happens once per run.) Two small 
 broadcast takes two more atomic loads: one reads the link from its slot, and the other is delivery
 reading its queues from their `OnceLock`. And the work is split into more function calls: in the
 benchmark's release build, a broadcast passes through two that the compiler doesn't inline (the link
-and delivery), and a finished signal through one (the ledger).
+and delivery), and a received signal through two (the look-up of its handlers, and the ledger).
 
 A larger cost is gone. 0.2.0 copies a signal once for each listener and then drops the original.
 Delivery gives the original to the last listener, so every broadcast makes one copy less, and a
@@ -742,7 +743,7 @@ test catches reliably.
 |---|---|---|
 | `connected` is first in every queue | `Accepted`'s list: delivery, lifecycle, then listeners, which links every component and only then starts them | the unit test `lifecycle_signals_keep_their_place`; *new*: every component's first signal is `connected`, also when another component emits on being linked |
 | Each emitter's copies go out in component order | delivery's queue lists | *new*: a unit test of delivery, since `lifecycle_signals_keep_their_place` relies on it |
-| `disconnected` is last, and comes after silence | `Closed` comes only from `Quiet`; delivery closes before lifecycle sends | `draining.rs`, `shutdown.rs`; *new*, for the order of `Closed`'s list: `a_signal_emitted_as_disconnected_lands_is_refused` |
+| `disconnected` is last, and comes after silence | `Closed` comes only from `Quiet`; delivery closes before lifecycle sends | `draining.rs`; *new*, for the order of `Closed`'s list: `a_signal_emitted_as_disconnected_lands_is_refused` |
 | A broadcast is never half counted | `Sending` before the first copy | *new*: `every_copy_is_counted_before_the_first_goes_out`, a unit test of delivery |
 | What a handler emits is counted before its own signal | `Handled` after the handlers return | *new*: `what_a_handler_emits_is_counted_before_its_own_signal`, and for a parameter's own `Drop`, `what_a_dropped_parameter_emits_still_goes_out` |
 | Silence is never seen while work is queued | the ledger reads every handled count before any sent count | no test: it is a race. The comment that explains it moves to the ledger, with `a_topology_is_quiet_only_when_everything_sent_is_handled` |
@@ -840,16 +841,19 @@ averages of each version's four medians.
 | Starting 10 components | 143 µs | 128 µs | -10.2% | -12.1% |
 | Starting 100 components | 1,022 µs | 987 µs | -3.4% | -7.8% |
 
-By these averages every case passes, and no signal costs more than in 0.2.0. The last column comes
-from a second comparison, where the two versions took turns, 12 times in the signal cases and 30
-times in the others. A laptop gets faster and slower as it goes, and taking turns spreads that over
-both versions, so this column is the steadier one.
+By these averages every case passes, and no signal costs more than in 0.2.0. Single rounds differ
+much more, because a laptop gets faster and slower as it goes: stopping 100 components was 10%
+faster in the first round and 8% slower in the third. So the two versions were also compared taking
+turns, 12 times in the signal cases and 30 times in the others. That spreads the drift over both, so
+the last column, which shows that comparison, is the steadier one. The rule above goes by the
+averages.
 
-One case needs a word. Stopping 10 components was over its limit in both of the first two rounds, by
-5 and 6 µs, and by the letter of the rule above that is a failure. It was looked at more closely
-instead: five more comparisons, with 16 to 30 medians for each version, all found 0.3.0 to be about
-2 to 4% faster. The case lasts about a tenth of a millisecond, so a few microseconds of drift decide
-a round. Two more rounds were run, as for a case that fails only once, and the averages pass.
+One case needs a word. In the first two rounds, stopping 10 components took 5 and 6 µs longer than
+in 0.2.0, where about 4 µs were allowed, and by the letter of the rule above that is a failure. It
+was looked at more closely instead: in five more comparisons, the last column's among them, with 16
+to 30 medians for each version, 0.3.0 was always ahead, by about 2 to 4%. The case lasts about a
+tenth of a millisecond, so a few microseconds of drift decide a round. Two more rounds were run, as
+for a case that fails only once, and the averages pass.
 
 Two builds came before this one, and they explain two choices in the code:
 
@@ -857,10 +861,10 @@ Two builds came before this one, and they explain two choices in the code:
   the queue out of the component with `mem::take`, which left a second queue in its place that
   nobody used, and `connect()` freed it before it returned. Now the queue is made in `into_state()`,
   and the component never holds one.
-- **The second passed, but missed an anti-goal.** One to many and many to one cost 1 to 2% more than
-  in 0.2.0, which is little but measurable. Inlining the new calls didn't change that. Leaving out a
-  copy did: the last listener of a signal now gets the signal itself (see "Each signal, before and
-  after").
+- **The second passed, but ran into an anti-goal.** One to many and many to one cost 1 to 2% more
+  than in 0.2.0, which is little but measurable. Inlining the new calls didn't change that. Leaving
+  out a copy did: the last listener of a signal now gets the signal itself (see "Each signal, before
+  and after").
 
 ## Decided while building
 

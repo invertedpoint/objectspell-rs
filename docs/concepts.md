@@ -80,9 +80,9 @@ Connector::new().connect((X::default(), Y::default())).await?;
 ```
 
 `connect` checks the wiring, queues `connected`, links the components, and starts every one that
-listens. Calling `disconnect()` emits `disconnecting`, which stops nothing. Once the topology is silent,
-with nothing queued and no handler running, `disconnected` goes out. It is the last signal, and
-`connect()` returns after every handler of it has. See [Lifecycle](lifecycle.md).
+listens. Calling `disconnect()` emits `disconnecting`, which stops nothing. Once the topology is
+silent, with nothing queued and no handler running, `disconnected` goes out. It is the last signal,
+and `connect()` returns after every handler of it has. See [Lifecycle](lifecycle.md).
 
 ## How a signal travels
 

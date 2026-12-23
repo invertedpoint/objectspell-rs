@@ -26,7 +26,7 @@ that implements `AnyState` or calls its methods, drives `EmitterCore` or `StateC
 - **Signals cost less,** for everybody. The last listener of a signal gets the signal itself and not
   a copy, so a signal with one listener isn't copied at all. In our benchmark, passing a signal
   along a line of components takes about 20% less time than in 0.2.0, and sending one to eight
-  listeners about 7% less. Starting a topology takes about 10% less.
+  listeners about 7% less. Starting a topology of ten components takes about 10% less.
 - **`AnyState` has four methods, none of them async,** in place of eight async ones:
   - `facts()` replaces `emitter_name`, `emitter_routes`, `channels` and `declared_routes`. It lends
     one `Facts`. Make it once with `Facts::new(name)`, set its fields `routes`, `channels` and
