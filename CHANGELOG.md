@@ -27,10 +27,18 @@ that implements `AnyState` or calls its methods, drives `EmitterCore` or `StateC
   a copy, so a signal with one listener isn't copied at all. In our benchmark, passing a signal
   along a line of components takes about 20% less time than in 0.2.0, and sending one to eight
   listeners about 7% less. Starting a topology of ten components takes about 10% less.
+- **`disconnected` handlers can run in another order,** for everybody. On a runtime with one thread,
+  0.2.0 ran them in the order of the tuple. Now the component that handled the last signal usually
+  goes first, and the others follow in that order. No order between components was ever promised
+  (see "Message order" in docs/lifecycle.md). If one cleanup has to come before another, start the
+  first on `disconnecting`, and let it tell the second with a signal.
 - **`AnyState` has four methods, none of them async,** in place of eight async ones:
   - `facts()` replaces `emitter_name`, `emitter_routes`, `channels` and `declared_routes`. It lends
     one `Facts`. Make it once with `Facts::new(name)`, set its fields `routes`, `channels` and
-    `declared`, and keep it.
+    `declared`, and keep it. A component that listens takes `declared` from
+    `StateCore::registered()` before `install_connector_receiver()`, and the names in `channels`
+    after it. Without `Connector` among them it never hears `disconnected`, and `connect()` waits
+    forever.
   - `queue()` replaces `sender()`.
   - `take_link()` replaces `connect_receiver()`. It is called once, not once per listener. Give the
     link to the emitter with `link_slot().set(link)`, or nothing it sends goes out.

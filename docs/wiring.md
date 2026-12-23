@@ -45,8 +45,9 @@ by the compiler.
 One component per module — the component, its emitter block, and the receivers that listen to
 it — is the layout the examples use, and it scales. It is a convention here, not a requirement:
 because the trait position is discarded, a module can hold a component and any number of
-receivers without a name clash. `examples/pubsub/src/app.rs` has three receivers alongside the
-struct.
+receivers without a name clash. The one exception is two receivers of one component whose channels
+share a signal name: see [Limitations](limitations.md#receivers-that-share-a-signal-name).
+`examples/pubsub/src/app.rs` has three receivers alongside the struct.
 
 ```
 x.rs          pub struct X                  -> the component

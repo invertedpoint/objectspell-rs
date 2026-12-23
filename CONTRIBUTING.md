@@ -70,6 +70,8 @@ it is:
 | `validation.rs` | the three wiring errors | none, though it does call `connect()` |
 | `macros.rs` | what the macros generate | none |
 | `lints.rs` | the macros emit nothing undocumented | none |
+| `listener.rs` | a started listener can be waited on, however it ends | none |
+| `encoding.rs` | the encoders of the `serde` feature, which it needs | none |
 | unit tests in `src/connector.rs` | `disconnect()` during a broadcast | one, `Relay` |
 
 The unit tests in `objectspell/src/` are a binary of their own, with one `Connector` receiver

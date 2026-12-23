@@ -5,8 +5,10 @@
 Built in 0.3.0. Breaking for code that implements `AnyState`, calls its methods, drives
 `EmitterCore` or `StateCore` by hand, or names `Topology`. Components written with the macros need
 no change. Their topologies do what they did, apart from the mistakes of 0.2.0 that the CHANGELOG
-lists under "Fixed". Two public modules are new: `objectspell::omicron`, the small core that the
-internals are built on, and `objectspell::link`. `objectspell::topology` is gone.
+lists under "Fixed", and from the order in which the components hear `disconnected` on a runtime
+with one thread (see "What gets simpler"). Two public modules are new: `objectspell::omicron`, the
+small core that the internals are built on, and `objectspell::link`. `objectspell::topology` is
+gone.
 
 This document sets two conditions for the release. The first was met: portalcraft-rs has tried the
 core, and the two traits needed no change (see "omicron for other libraries"). The second, the
@@ -609,7 +611,10 @@ takes the handles out of their list first and waits for them after.
   `connect()` also waits for the close. Without that wait, `connect()` would return `Ok(())` once
   every listener had died, although nobody had called `disconnect()`. 0.2.0 goes on waiting, and so
   does this. The check now runs on listener threads, so two of them can find silence at once.
-  Phase's compare-and-swap lets only one of them close the topology.
+  Phase's compare-and-swap lets only one of them close the topology. Usually that is the listener
+  that handled the last signal, and it finds `disconnected` in its own queue at once. So on a
+  runtime with one thread its handler runs first, and the others follow in the order of the tuple,
+  which 0.2.0 kept for all of them.
 - **A dead listener's queue gets a plain loop.** Drain spawns a task that receives what is left in
   the queue and triggers `Handled` for each signal. Tokio's `recv()` on a closed queue returns
   `None` only once no send is still under way: an unbounded send counts itself before it pushes, and
@@ -845,8 +850,9 @@ By these averages every case passes, and no signal costs more than in 0.2.0. Sin
 much more, because a laptop gets faster and slower as it goes: stopping 100 components was 10%
 faster in the first round and 8% slower in the third. So the two versions were also compared taking
 turns, 12 times in the signal cases and 30 times in the others. That spreads the drift over both, so
-the last column, which shows that comparison, is the steadier one. The rule above goes by the
-averages.
+the last column, which shows that comparison, is the steadier one. The rule above doesn't use that
+column: it goes by the rounds, and by the averages only for a case that fails in just one of the
+first two.
 
 One case needs a word. In the first two rounds, stopping 10 components took 5 and 6 µs longer than
 in 0.2.0, where about 4 µs were allowed, and by the letter of the rule above that is a failure. It
@@ -861,10 +867,10 @@ Two builds came before this one, and they explain two choices in the code:
   the queue out of the component with `mem::take`, which left a second queue in its place that
   nobody used, and `connect()` freed it before it returned. Now the queue is made in `into_state()`,
   and the component never holds one.
-- **The second passed, but ran into an anti-goal.** One to many and many to one cost 1 to 2% more
-  than in 0.2.0, which is little but measurable. Inlining the new calls didn't change that. Leaving
-  out a copy did: the last listener of a signal now gets the signal itself (see "Each signal, before
-  and after").
+- **The second passed, but ran into an anti-goal.** Compared taking turns, one to many and many to
+  one cost 1 to 2% more than in 0.2.0, which is little but measurable. Inlining the new calls didn't
+  change that. Leaving out a copy did: the last listener of a signal now gets the signal itself (see
+  "Each signal, before and after").
 
 ## Decided while building
 

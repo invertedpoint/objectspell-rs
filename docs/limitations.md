@@ -25,6 +25,14 @@ In practice:
 Components are linked during `connect()` and stay linked. There is no way to add a component,
 remove one, or unsubscribe a handler while running.
 
+## Receivers that share a signal name
+
+Two receivers of one component can't sit in the same module if their channels share a signal name.
+Say `Chat` listens to the `Connector`, and to a `Socket` that also has a signal called `connected`.
+The compiler then stops with E0428 and names a `ChatDispatcherconnected` that you never wrote: the
+macro makes one private struct for each handler, and leaves the channel out of its name. Put one of
+the two receivers in a module of its own.
+
 ## Signal arguments must be `Clone + Send + Sync + 'static`
 
 A signal is broadcast to every connected receiver, so each argument is held behind an `Arc` and

@@ -20,7 +20,8 @@ Connector::new().connect((X::default(), Y::default())).await?;
 
 `connect()` does not return until the topology shuts down. It is normally the whole program.
 Dropping its future stops nothing: the listeners keep running, and `disconnected` still goes out
-once the topology has been disconnected and is silent.
+once the topology has been disconnected and is silent. Only a component that listens to nothing is
+dropped with the future, because it has no listener to keep it.
 
 ## The `connected` signal
 
@@ -94,7 +95,9 @@ disconnected, nobody does.
 - **Signals keep arriving after `disconnecting`.** Handle them and emit as usual.
 - **On `disconnected`, finish what carries work out of the topology:** flush, write trailers, let
   sessions send what is queued. `connect()` waits for these handlers, so this is the place for
-  cleanup that needs `.await`. A release that needs none can stay in `Drop`.
+  cleanup that needs `.await`. A release that needs none can stay in `Drop`. Components hear
+  `disconnected` in no fixed order: if one cleanup has to come before another, start the first on
+  `disconnecting`, and let it tell the second with a signal.
 - **What a `disconnected` handler emits is not delivered.** Nobody is listening any more, so each
   such emit prints one line on stderr, for example `Y.completed was emitted after disconnected
   and was not delivered`. A timer or task that was not stopped on `disconnecting` is out of
