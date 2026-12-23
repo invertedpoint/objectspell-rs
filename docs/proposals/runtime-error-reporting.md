@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed. Not scheduled. Breaking — would ship as 0.3.0 or later.
+Proposed. Not scheduled. Breaking — would ship as 0.4.0 or later.
 
 ## Problem
 
@@ -11,11 +11,11 @@ path, the library improvises differently at each site where something can go wro
 
 | Where | What it does | What the caller sees |
 |---|---|---|
-| `state.rs`, unknown channel | `eprintln!`, continues | a line on stderr, signal dropped |
-| `state.rs`, unhandled route | `eprintln!`, continues | the same |
+| `points/report.rs`, unknown channel | `eprintln!`, continues | a line on stderr, signal dropped |
+| `points/report.rs`, unhandled route | `eprintln!`, continues | the same |
 | `signal.rs`, `expect_param` | panics inside the task | the component dies |
-| `connector.rs`, `let _ = handle.await` | discards the result | nothing at all |
-| `emitter.rs`, emit after `disconnected` | `eprintln!`, sends nothing | a line on stderr, signal dropped |
+| `listener.rs`, `finished()` | discards the result | nothing at all |
+| `points/report.rs`, emit after `disconnected` | `eprintln!`, sends nothing | a line on stderr, signal dropped |
 
 These are one defect wearing three costumes. A library should not write to stderr, and should not
 panic on data a caller could legitimately produce.
@@ -37,10 +37,10 @@ Give the listener a return path, and let `connect()` collect what comes back.
    `param` and `expect_param`. Generated code uses `try_param`; `expect_param` stays as a
    documented-panic convenience for direct callers, which is ordinary Rust.
 
-2. **`listen` returns `Result<(), RuntimeError>`.** Both `eprintln!` sites become returns, and the
-   loop stops at the first error rather than continuing — a component that received something it
-   cannot handle is in a state the library cannot reason about. `RuntimeError` names the
-   component, and covers an unknown channel, an unhandled route, an argument that could not be
+2. **`listen` returns `Result<(), RuntimeError>`.** Where it triggers the `Unrouted` moment, it
+   returns instead, so the loop stops at the first error rather than continuing — a component that
+   received something it cannot handle is in a state the library cannot reason about. `RuntimeError`
+   names the component, and covers an unknown channel, an unhandled route, an argument that could not be
    read, and a listener that panicked.
 
 3. **`connect()` returns every failure.** `Result<(), Error>` where `Error` is either the wiring
@@ -74,9 +74,9 @@ Today `connect()` reports only the first wiring mistake, so a user with three fi
 should report them all. That changes the error type, and so does this proposal, so both belong in
 one release: users adapt once, not twice.
 
-The [event-driven internals](event-driven-internals.md) proposal prepares for it. Its two validation
-rules, names and then receivers, each return every mistake they find, and validation passes on only
-the first. Once that is built, what is left is to pass on the list:
+The [event-driven internals](../design/2026-12-20-event-driven-internals.md), built in 0.3.0, prepare
+for it. Their two validation rules, names and then receivers, each return every mistake they find, and
+validation passes on only the first. What is left is to pass on the list:
 
 - **All the name mistakes, or else all the receiver mistakes.** Never both. After a duplicate name,
   the receiver rule reads a map that has lost one of the pair, so its answers would be wrong. The

@@ -3,6 +3,60 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+The library's own inside is built from events now, the way a program written with it is. Components
+written with the macros need no change. Unless an entry says otherwise, what follows is for code that
+implements `AnyState`, or drives `EmitterCore` or `StateCore`, by hand.
+
+### Added
+
+- **`objectspell::omicron`.** The small core that the internals are built on, for other libraries too:
+  two traits, `On` and `Trigger`, and the rules that keep a design made of them sound.
+- **`Facts`.** What the Connector needs to know about a component: its name, the signals it sends, the
+  channels it listens to, and the receivers written for it.
+- **`Link` and `LinkSlot`.** A component's handle on its topology, and the place where an emitter keeps
+  it. `EmitterCore::link_slot()` returns that place, and a shared reference is enough to fill it.
+- **`StateCore::registered()`.** What is registered so far: each channel with its routes.
+
+### Changed
+
+- **`AnyState` has four methods, none of them async,** in place of eight async ones:
+
+  | 0.2.0 | Now |
+  |---|---|
+  | `emitter_name`, `emitter_routes`, `channels`, `declared_routes` | `facts()`, with the fields `name`, `routes`, `channels` and `declared` |
+  | `sender` | `queue` |
+  | `connect_receiver` | `take_link` |
+  | `start_listener`, with a `&Topology` | `start_listener`, with a `Link` |
+  | `broadcast` | nothing: only the Connector needed it |
+
+- **`StateCore::spawn_listener` takes a `Link`** in place of a `&Topology`.
+- **An emitter stays with the first topology it is linked in.** In 0.2.0, one that nobody listened to
+  there still worked in a second topology.
+
+### Removed
+
+- **`Topology`.** A `Link` takes its place.
+- **`EmitterCore::connect`.** An emitter no longer holds the queues of its listeners. Give it a link, and
+  the topology finds them.
+- **`StateCore::channels` and `StateCore::declared_routes`.** `registered()` replaces both. Read it before
+  `install_connector_receiver()` for what was written, and after it for everything.
+- **The hidden field `state_core`** that `#[objectspell::state]` added to every component. The queue is
+  made in `into_state()` now.
+
+### Fixed
+
+- **The components of a rejected topology are freed,** for everybody. In 0.2.0, one with a receiver
+  written for it stayed in memory after `connect()` had returned a `WiringError`.
+- **`disconnected` goes out even if the future of `connect()` was dropped,** for everybody. In 0.2.0 only
+  a running `connect()` could send it.
+- **A value that panics when it is dropped no longer makes `connect()` panic,** for everybody. It happened
+  if the value was waiting in the queue of a component that had died.
+- **`connected` is the first signal in every queue** even if a component emits from a thread of its own
+  while the topology starts. In 0.2.0 its signal could come first.
+- **The README's links work on crates.io,** and the library's name is written `objectspell` everywhere.
+
 ## 0.2.0 - 2026-12-03
 
 ### Added

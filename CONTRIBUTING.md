@@ -35,6 +35,12 @@ cargo run -p pubsub
 cargo run -p pipeline
 ```
 
+## Where things live
+
+The internals are *points* that react to *moments*. Each point has one job and a file of its own in
+`objectspell/src/points/`. `objectspell/src/scheme.rs` lists who reacts to each moment, and in what order.
+The reasons are in the [design document](docs/design/2026-12-20-event-driven-internals.md).
+
 ## Writing tests
 
 Receivers register themselves through [`inventory`](https://docs.rs/inventory), which collects
