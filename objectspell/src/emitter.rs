@@ -90,7 +90,7 @@ impl EmitterCore {
             }
 
             #[cfg(test)]
-            pause::after_send(&signal);
+            crate::scheme::pause::after_send(&signal);
         }
     }
 }
@@ -105,36 +105,6 @@ pub(crate) fn refusal(signal: &Signal) -> String {
         "{}.{} was emitted after disconnected and was not delivered",
         signal.channel, signal.route
     )
-}
-
-/// Lets a test hold a broadcast between two of its sends.
-///
-/// That gap is where another thread can act on a signal its other receivers do not have yet.
-/// It is far too short to hit by chance, so a test that depends on it opens it by hand. There
-/// is one slot for the whole unit-test binary, so one test at a time may set a hook.
-#[cfg(test)]
-pub(crate) mod pause {
-    use std::sync::{Arc, Mutex, PoisonError};
-
-    use crate::signal::Signal;
-
-    type Hook = Arc<dyn Fn(&Signal) + Send + Sync>;
-
-    static HOOK: Mutex<Option<Hook>> = Mutex::new(None);
-
-    /// Call `hook` after every send of every broadcast, on the sending thread.
-    pub(crate) fn set(hook: impl Fn(&Signal) + Send + Sync + 'static) {
-        *HOOK.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(hook));
-    }
-
-    pub(super) fn after_send(signal: &Signal) {
-        // Cloned out first: a hook may block, and must not hold this lock while it does.
-        let hook = HOOK.lock().unwrap_or_else(PoisonError::into_inner).clone();
-
-        if let Some(hook) = hook {
-            hook(signal);
-        }
-    }
 }
 
 #[cfg(test)]

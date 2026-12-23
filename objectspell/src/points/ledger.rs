@@ -3,7 +3,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use crate::moments::{Handled, NotSent, Quiet, Sending, Stopping};
+use crate::moments::{Handled, ListenerDied, NotSent, Quiet, Sending, Stopping};
 use crate::omicron::{On, Trigger};
 
 /// One component's count of signals, alone on a cache line so that components counting at the
@@ -105,6 +105,18 @@ impl<S: Trigger<Quiet>> On<Handled<'_>, S> for Ledger {
     }
 }
 
+impl<S: Trigger<Quiet>> On<ListenerDied, S> for Ledger {
+    fn on(&self, moment: &ListenerDied, scheme: &S) {
+        // Nobody else will count the signal the listener had taken from its queue.
+        if moment.in_hand {
+            self.handled[moment.listener].add(1);
+        }
+        if self.stopping.load(Ordering::SeqCst) {
+            self.look(scheme);
+        }
+    }
+}
+
 impl<S: Trigger<Quiet>> On<Stopping, S> for Ledger {
     fn on(&self, _moment: &Stopping, scheme: &S) {
         self.stopping.store(true, Ordering::SeqCst);
@@ -114,12 +126,17 @@ impl<S: Trigger<Quiet>> On<Stopping, S> for Ledger {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::sync::Arc;
+
     use tokio::sync::mpsc::unbounded_channel;
 
     use super::Ledger;
-    use crate::moments::{Handled, NotSent, Sending, Stopping};
+    use crate::link::Link;
+    use crate::moments::{Handled, ListenerDied, NotSent, Sending, Stopping};
     use crate::omicron::On;
     use crate::points::Recorder;
+    use crate::scheme::Scheme;
     use crate::signal::Signal;
 
     fn sending(ledger: &Ledger, scheme: &Recorder, copies: u64) {
@@ -178,6 +195,26 @@ mod tests {
         ledger.on(&NotSent { from: 0 }, &scheme);
         assert!(scheme.taken().is_empty());
         handled(&ledger, &scheme, 1);
+        assert_eq!(scheme.taken(), ["quiet"]);
+    }
+
+    #[test]
+    fn a_listener_that_dies_last_leaves_silence() {
+        let (ledger, scheme) = (Ledger::new(2), Recorder::default());
+        sending(&ledger, &scheme, 1);
+        ledger.on(&Stopping, &scheme);
+        assert!(scheme.taken().is_empty());
+
+        let link = Link::new(&Arc::new(Scheme::new(2)), 1);
+        ledger.on(
+            &ListenerDied {
+                listener: 1,
+                queue: Cell::new(None),
+                in_hand: true,
+                link,
+            },
+            &scheme,
+        );
         assert_eq!(scheme.taken(), ["quiet"]);
     }
 }

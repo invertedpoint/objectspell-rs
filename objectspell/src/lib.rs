@@ -87,6 +87,9 @@ pub mod emitter;
 /// Encoders for every emitter's signals (feature `serde`).
 #[cfg(feature = "serde")]
 pub mod encoding;
+/// A component's handle on the library's internals.
+#[allow(dead_code)]
+pub mod link;
 /// Running a listener on this target's executor.
 pub mod listener;
 #[allow(dead_code)]
@@ -97,6 +100,8 @@ pub mod omicron;
 mod points;
 /// The receiving half of a component.
 pub mod receiver;
+#[allow(dead_code)]
+mod scheme;
 /// What travels between components.
 pub mod signal;
 /// A component's queue, listener, and dispatch.
@@ -111,6 +116,7 @@ extern crate self as objectspell;
 // Re-export core types
 pub use any_state::{AnyState, Facts};
 pub use emitter::EmitterCore;
+pub use link::{Link, LinkSlot};
 pub use listener::ListenerHandle;
 pub use receiver::SignalDispatcher;
 pub use signal::Signal;

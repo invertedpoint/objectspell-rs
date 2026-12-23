@@ -1,7 +1,10 @@
 //! The moments the engine's points pass each other.
 
+use std::cell::Cell;
+
 use tokio::sync::mpsc::UnboundedReceiver;
 
+use crate::link::Link;
 use crate::signal::Signal;
 
 /// The Connector is always the first component.
@@ -22,6 +25,7 @@ pub(crate) struct NotSent {
 }
 
 /// A listener has finished a signal: its handlers returned, or it reported the signal unrouted.
+/// Drain's task triggers it too, once for each signal left in a dead listener's queue.
 pub(crate) struct Handled<'a> {
     /// The component that listens.
     pub(crate) listener: usize,
@@ -77,4 +81,17 @@ pub(crate) struct Unrouted<'a> {
     pub(crate) signal: &'a Signal,
     /// What was missing.
     pub(crate) missing: Missing,
+}
+
+/// A listener is dying: its thread is unwinding, and it has closed its queue.
+pub(crate) struct ListenerDied {
+    /// The component that listened.
+    pub(crate) listener: usize,
+    /// Its queue, handed over in a cell because a reaction is only lent the moment. Drain takes
+    /// it, once.
+    pub(crate) queue: Cell<Option<UnboundedReceiver<Signal>>>,
+    /// It had received a signal that was not yet counted as handled.
+    pub(crate) in_hand: bool,
+    /// The dead component's link, for the task that empties the queue.
+    pub(crate) link: Link,
 }

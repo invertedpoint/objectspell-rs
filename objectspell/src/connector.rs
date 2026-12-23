@@ -179,7 +179,7 @@ impl Connector {
 
 /// What `disconnect()` does to a broadcast that is already under way.
 ///
-/// Here rather than in `tests/` because it needs `emitter::pause`, which exists only in this
+/// Here rather than in `tests/` because it needs `scheme::pause`, which exists only in this
 /// crate's own test build. Components are declared at module scope, as the `receiver` macro
 /// requires, and this binary's `Connector` receives `Relay`: any other topology connected in
 /// this crate's unit tests must contain one. There is one test, because the binary has one
@@ -190,7 +190,7 @@ mod tests {
     use std::time::Duration;
 
     use super::Connector;
-    use crate::emitter::pause;
+    use crate::scheme::pause;
 
     /// What `Witness` handled. Behind an `Arc` because `connect()` consumes the components.
     type Log = Arc<Mutex<Vec<String>>>;

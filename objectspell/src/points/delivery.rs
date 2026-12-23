@@ -91,11 +91,13 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+
     use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
     use super::Delivery;
-    use crate::moments::{Closed, Emitted, CONNECTOR};
-    use crate::omicron::On;
+    use crate::moments::{Closed, Emitted, NotSent, Refused, Sending, Sent, CONNECTOR};
+    use crate::omicron::{On, Trigger};
     use crate::points::Recorder;
     use crate::signal::Signal;
 
@@ -170,5 +172,42 @@ mod tests {
         delivery.on(&Closed, &scheme);
         delivery.on(&opened(1), &scheme);
         assert!(scheme.taken().is_empty());
+    }
+
+    /// Notes, when copies are counted, how many there are and whether both queues are still empty.
+    struct Watching {
+        queues: [UnboundedReceiver<Signal>; 2],
+        counted: RefCell<Vec<(u64, bool)>>,
+    }
+    impl Trigger<Sending> for Watching {
+        fn trigger(&self, moment: Sending) {
+            let empty = self.queues.iter().all(UnboundedReceiver::is_empty);
+            self.counted.borrow_mut().push((moment.copies, empty));
+        }
+    }
+    impl Trigger<Sent<'_>> for Watching {
+        fn trigger(&self, _moment: Sent<'_>) {}
+    }
+    impl Trigger<NotSent> for Watching {
+        fn trigger(&self, _moment: NotSent) {}
+    }
+    impl Trigger<Refused<'_>> for Watching {
+        fn trigger(&self, _moment: Refused<'_>) {}
+    }
+
+    #[test]
+    fn every_copy_is_counted_before_the_first_goes_out() {
+        let delivery = Delivery::new();
+        let ((first, first_queue), (second, second_queue)) = (live(), live());
+        let scheme = Watching {
+            queues: [first_queue, second_queue],
+            counted: RefCell::new(Vec::new()),
+        };
+        delivery.wire(vec![vec![], vec![first, second]]);
+
+        delivery.on(&opened(1), &scheme);
+
+        assert_eq!(*scheme.counted.borrow(), [(2, true)]);
+        assert!(scheme.queues.iter().all(|queue| queue.len() == 1));
     }
 }

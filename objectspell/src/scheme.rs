@@ -1,0 +1,219 @@
+//! The scheme: it holds every point, and lists who reacts to each moment and in what order.
+//!
+//! This is the only place that names every point. A point never names another: it triggers a
+//! moment, and the list here says who hears it. The order of a list is the order of the reactions,
+//! and a moment triggered inside one is handled completely before the next point in the list runs.
+//!
+//! A topology stops like this. `StopAsked` moves phase to stopping, and phase triggers `Stopping`:
+//! lifecycle emits `disconnecting`, and the ledger starts to look for silence. Once everything
+//! sent has been handled the ledger triggers `Quiet`, and phase closes the topology and triggers
+//! `Closed`: delivery refuses every signal but the Connector's, and lifecycle emits
+//! `disconnected`. A listener that dies triggers `ListenerDied`, so that silence does not wait for
+//! it.
+
+use crate::moments::{
+    Closed, Emitted, Handled, ListenerDied, NotSent, Quiet, Refused, Sending, Sent, StopAsked,
+    Stopping, Unrouted,
+};
+use crate::omicron::{On, Trigger};
+use crate::points::delivery::Delivery;
+use crate::points::drain::Drain;
+use crate::points::ledger::Ledger;
+use crate::points::lifecycle::Lifecycle;
+use crate::points::phase::Phase;
+use crate::points::report::Report;
+
+/// Every point of one topology.
+pub(crate) struct Scheme {
+    pub(crate) delivery: Delivery,
+    pub(crate) lifecycle: Lifecycle,
+    pub(crate) ledger: Ledger,
+    pub(crate) phase: Phase,
+    pub(crate) drain: Drain,
+    pub(crate) report: Report,
+}
+
+impl Scheme {
+    /// The points of a topology of `components` components, none of them wired yet.
+    pub(crate) fn new(components: usize) -> Self {
+        Self {
+            delivery: Delivery::new(),
+            lifecycle: Lifecycle,
+            ledger: Ledger::new(components),
+            phase: Phase::new(),
+            drain: Drain::new(),
+            report: Report,
+        }
+    }
+}
+
+// Each signal.
+
+impl Trigger<Emitted> for Scheme {
+    fn trigger(&self, moment: Emitted) {
+        self.delivery.on(&moment, self);
+    }
+}
+
+impl Trigger<Sending> for Scheme {
+    fn trigger(&self, moment: Sending) {
+        self.ledger.on(&moment, self);
+    }
+}
+
+/// No point reacts. In tests, the pause hook runs here.
+impl Trigger<Sent<'_>> for Scheme {
+    #[cfg_attr(not(test), allow(unused_variables))]
+    fn trigger(&self, moment: Sent<'_>) {
+        #[cfg(test)]
+        pause::after_send(moment.signal);
+    }
+}
+
+impl Trigger<NotSent> for Scheme {
+    fn trigger(&self, moment: NotSent) {
+        self.ledger.on(&moment, self);
+    }
+}
+
+impl Trigger<Refused<'_>> for Scheme {
+    fn trigger(&self, moment: Refused<'_>) {
+        self.report.on(&moment, self);
+    }
+}
+
+impl Trigger<Handled<'_>> for Scheme {
+    fn trigger(&self, moment: Handled<'_>) {
+        self.ledger.on(&moment, self);
+    }
+}
+
+impl Trigger<Unrouted<'_>> for Scheme {
+    fn trigger(&self, moment: Unrouted<'_>) {
+        self.report.on(&moment, self);
+    }
+}
+
+impl Trigger<ListenerDied> for Scheme {
+    fn trigger(&self, moment: ListenerDied) {
+        // The ledger first: the signal in hand is counted before the queue is given away.
+        self.ledger.on(&moment, self);
+        self.drain.on(&moment, self);
+    }
+}
+
+// Stopping.
+
+impl Trigger<StopAsked> for Scheme {
+    fn trigger(&self, moment: StopAsked) {
+        self.phase.on(&moment, self);
+    }
+}
+
+impl Trigger<Stopping> for Scheme {
+    fn trigger(&self, moment: Stopping) {
+        // Lifecycle first: `disconnecting` is counted before anyone looks for silence. The other
+        // way round, a topology with nothing in flight would close first, and `disconnected`
+        // would go out ahead of `disconnecting`.
+        self.lifecycle.on(&moment, self);
+        self.ledger.on(&moment, self);
+    }
+}
+
+impl Trigger<Quiet> for Scheme {
+    fn trigger(&self, moment: Quiet) {
+        self.phase.on(&moment, self);
+    }
+}
+
+impl Trigger<Closed> for Scheme {
+    fn trigger(&self, moment: Closed) {
+        // Delivery first: everyone else is refused before `disconnected` goes out, so nothing a
+        // `disconnected` handler provokes can still be sent.
+        self.delivery.on(&moment, self);
+        self.lifecycle.on(&moment, self);
+    }
+}
+
+/// Lets a test hold a broadcast between two of its sends.
+///
+/// That gap is where another thread can act on a signal its other receivers do not have yet.
+/// It is far too short to hit by chance, so a test that depends on it opens it by hand. There
+/// is one slot for the whole unit-test binary, so one test at a time may set a hook.
+#[cfg(test)]
+pub(crate) mod pause {
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    use crate::signal::Signal;
+
+    type Hook = Arc<dyn Fn(&Signal) + Send + Sync>;
+
+    static HOOK: Mutex<Option<Hook>> = Mutex::new(None);
+
+    /// Call `hook` after every send of every broadcast, on the sending thread.
+    pub(crate) fn set(hook: impl Fn(&Signal) + Send + Sync + 'static) {
+        *HOOK.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(hook));
+    }
+
+    pub(crate) fn after_send(signal: &Signal) {
+        // Cloned out first: a hook may block, and must not hold this lock while it does.
+        let hook = HOOK.lock().unwrap_or_else(PoisonError::into_inner).clone();
+
+        if let Some(hook) = hook {
+            hook(signal);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
+
+    use super::Scheme;
+    use crate::link::Link;
+    use crate::signal::Signal;
+
+    /// The links of components 0 and 1.
+    fn pair() -> (Arc<Scheme>, Link, Link) {
+        let scheme = Arc::new(Scheme::new(2));
+        let connector = Link::new(&scheme, 0);
+        let listener = Link::new(&scheme, 1);
+        (scheme, connector, listener)
+    }
+
+    /// The routes queued now, taken out of the queue.
+    fn taken(queue: &mut UnboundedReceiver<Signal>) -> Vec<String> {
+        std::iter::from_fn(|| queue.try_recv().ok())
+            .map(|signal| signal.route)
+            .collect()
+    }
+
+    #[test]
+    fn stopping_runs_to_disconnected_on_the_last_handled() {
+        let (scheme, connector, listener) = pair();
+        let (sender, mut queue) = unbounded_channel();
+        scheme.delivery.wire(vec![vec![sender], vec![]]);
+
+        connector.stop_asked();
+        connector.stop_asked();
+        assert_eq!(taken(&mut queue), ["disconnecting"]);
+
+        listener.handled(&queue);
+        assert_eq!(taken(&mut queue), ["disconnected"]);
+    }
+
+    /// Each send that fails looks for silence again: `disconnected` leads back to `Quiet`.
+    #[test]
+    fn a_dead_queue_while_stopping_ends_in_one_close() {
+        let (scheme, connector, _listener) = pair();
+        let (dead, _) = unbounded_channel();
+        scheme.delivery.wire(vec![vec![dead], vec![]]);
+
+        connector.stop_asked();
+
+        assert!(scheme.phase.is_closed());
+        assert_eq!(scheme.ledger.totals(), (0, 0));
+    }
+}
