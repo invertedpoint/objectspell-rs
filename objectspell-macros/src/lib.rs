@@ -178,8 +178,8 @@ pub fn emitter(_attr: TokenStream, item: TokenStream) -> TokenStream {
 // ============================================================================
 
 /// The `#[objectspell::state]` macro parses a `pub struct StructName { ... }` definition.
-/// It injects `state_core` and `emitter_core` fields, and generates `init` and `into_state`
-/// as well as the implementation for `AnyState`.
+/// It injects an `emitter_core` field, and generates `init` and `into_state` as well as the
+/// implementation for `AnyState`.
 #[proc_macro_attribute]
 pub fn state(_attr: TokenStream, item: TokenStream) -> TokenStream {
     let mut struct_def = parse_macro_input!(item as ItemStruct);
@@ -198,14 +198,9 @@ pub fn state(_attr: TokenStream, item: TokenStream) -> TokenStream {
         }
 
         use syn::parse::Parser;
-        // `pub` so generated code can reach them, `doc(hidden)` because they are plumbing:
-        // they would otherwise appear on the user's own documentation, and trip `missing_docs`
-        // in a crate that denies it.
-        fields.named.push(
-            syn::Field::parse_named
-                .parse2(quote! { #[doc(hidden)] pub state_core: objectspell::StateCore })
-                .unwrap(),
-        );
+        // `pub` so generated code can reach it, `doc(hidden)` because it is plumbing: it would
+        // otherwise appear on the user's own documentation, and trip `missing_docs` in a crate
+        // that denies it.
         fields.named.push(
             syn::Field::parse_named
                 .parse2(quote! { #[doc(hidden)] pub emitter_core: objectspell::EmitterCore })
@@ -214,8 +209,6 @@ pub fn state(_attr: TokenStream, item: TokenStream) -> TokenStream {
     } else if let syn::Fields::Unit = struct_def.fields {
         let new_fields: syn::FieldsNamed = syn::parse2(quote! {
             {
-                #[doc(hidden)]
-                pub state_core: objectspell::StateCore,
                 #[doc(hidden)]
                 pub emitter_core: objectspell::EmitterCore,
             }
@@ -228,7 +221,7 @@ pub fn state(_attr: TokenStream, item: TokenStream) -> TokenStream {
         return syn::Error::new_spanned(
             &struct_def,
             "#[objectspell::state] needs a struct with named fields, or no fields at all. \
-             A tuple struct has nowhere to put the queue and emitter it injects.",
+             A tuple struct has nowhere to put the emitter it injects.",
         )
         .to_compile_error()
         .into();
@@ -240,11 +233,10 @@ pub fn state(_attr: TokenStream, item: TokenStream) -> TokenStream {
         #struct_def
 
         impl #name {
-            /// Initializes the component with its fields + auto-injected core fields.
+            /// Initializes the component with its fields + the auto-injected emitter.
             pub fn init(#(#init_params),*) -> Self {
                 Self {
                     #(#init_assigns,)*
-                    state_core: objectspell::StateCore::new(),
                     emitter_core: objectspell::EmitterCore::new(#channel_name),
                 }
             }
@@ -253,16 +245,15 @@ pub fn state(_attr: TokenStream, item: TokenStream) -> TokenStream {
             ///
             /// Attaches every receiver written for it, then the built-in Connector receiver,
             /// which ends its listener on `disconnected`. Normally called for you by `connect()`.
-            pub fn into_state(mut self) -> Box<dyn objectspell::AnyState> {
+            pub fn into_state(self) -> Box<dyn objectspell::AnyState> {
                 let target_id = std::any::TypeId::of::<#name>();
                 // The name and what is sent: neither depends on the receivers.
                 let mut facts = objectspell::Facts::new(self.emitter_core.channel_name.clone());
                 facts.routes = objectspell::emitter_routes_of(target_id);
                 // A clone of the slot, so that the link can be set without the component's lock.
                 let slot = self.emitter_core.link_slot();
-                // The queue and the dispatchers leave the component, so its listener starts
-                // without its lock.
-                let mut core = std::mem::take(&mut self.state_core);
+                // Made here and kept outside the component, so its listener starts without its lock.
+                let mut core = objectspell::StateCore::new();
                 let component = std::sync::Arc::new(objectspell::tokio::sync::Mutex::new(self));
                 // Every receiver written for this component. The dispatchers hold the component
                 // and stay outside it, so one that is never started is still freed.
@@ -297,7 +288,6 @@ pub fn state(_attr: TokenStream, item: TokenStream) -> TokenStream {
             fn default() -> Self {
                 Self {
                     #(#init_assigns: Default::default(),)*
-                    state_core: objectspell::StateCore::new(),
                     emitter_core: objectspell::EmitterCore::new(#channel_name),
                 }
             }

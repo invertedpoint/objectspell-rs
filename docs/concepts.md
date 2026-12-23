@@ -39,8 +39,9 @@ impl X {
 }
 ```
 
-The macro injects the plumbing — a queue, a sender, and the map of receivers — and generates
-`init(..)`, `Default`, and `into_state()`.
+The macro injects the component's sending side and generates `init(..)`, `Default`, and
+`into_state()`. The last one makes its queue and collects its receivers, and `connect()` calls it
+for you.
 
 Each component owns an unbounded queue. Signals wait there and are handled in arrival order
 behind an exclusive lock, so a component never runs two handlers at once. That is why a handler
