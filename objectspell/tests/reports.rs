@@ -98,11 +98,11 @@ fn what_goes_to_stderr_reads_as_it_always_has() {
         .env("OBJECTSPELL_TALK", "1")
         .output()
         .unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
         output.status.success(),
-        "the two unrouted signals were counted, so it ended"
+        "the two unrouted signals were counted, so it ended. Its stderr:\n{stderr}"
     );
-    let stderr = String::from_utf8(output.stderr).unwrap();
     assert_eq!(
         stderr.lines().collect::<Vec<_>>(),
         [

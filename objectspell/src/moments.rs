@@ -29,7 +29,7 @@ pub(crate) struct Accepted<'a> {
 pub(crate) struct Sending {
     /// The emitting component.
     pub(crate) from: usize,
-    /// How many copies go out.
+    /// How many copies go out, counting the signal itself, which the last listener gets.
     pub(crate) copies: u64,
 }
 

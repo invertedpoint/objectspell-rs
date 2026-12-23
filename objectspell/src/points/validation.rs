@@ -137,8 +137,13 @@ mod tests {
             .map(|mistake| match mistake {
                 WiringError::DuplicateName { name } => format!("duplicate {name}"),
                 WiringError::UnknownChannel {
-                    component, channel, ..
-                } => format!("{component} listens to unknown {channel}"),
+                    component,
+                    channel,
+                    connected,
+                } => format!(
+                    "{component} listens to unknown {channel}, not {}",
+                    connected.join("/")
+                ),
                 WiringError::MissingRoutes {
                     component,
                     channel,
@@ -171,10 +176,10 @@ mod tests {
         assert_eq!(
             lines(receivers(&[&source, &early, &late])),
             [
-                "Early listens to unknown Absent",
+                "Early listens to unknown Absent, not Early/Late/Source",
                 "Early.Source misses second",
                 "Late.Source misses first, second",
-                "Late listens to unknown Zeta",
+                "Late listens to unknown Zeta, not Early/Late/Source",
             ]
         );
     }

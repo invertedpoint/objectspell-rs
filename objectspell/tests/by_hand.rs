@@ -267,7 +267,8 @@ async fn every_component_is_linked_before_the_first_listener_starts() {
         ..Ear::new(ear.clone())
     };
 
-    // `early` comes first, so its listener is the first to start.
+    // `early` comes before `knocker`, so in a single loop its listener would start before `knocker`
+    // has its link.
     run(Connector::new().connect((early, knocker, Door::init(door.clone())))).await;
 
     assert_eq!(entries(&door), ["connected", "knocked"]);

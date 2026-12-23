@@ -192,11 +192,9 @@ mod tests {
     }
 
     /// Hold `Connector.connected` for 50 ms between each two of its sends, and `Source.happened`
-    /// and `Relay.completed` after their first send, once each.
+    /// and `Relay.completed` between their two.
     fn hold_the_lifecycle_and_two_broadcasts() {
-        let held = Mutex::new(Vec::new());
-
-        pause::set(move |signal| {
+        pause::set(|signal| {
             if signal.channel == "Connector" && signal.route == "connected" {
                 tokio::task::block_in_place(|| std::thread::sleep(Duration::from_millis(50)));
                 return;
@@ -204,14 +202,6 @@ mod tests {
 
             if !matches!(signal.channel.as_str(), "Source" | "Relay") {
                 return;
-            }
-
-            {
-                let mut held = held.lock().unwrap();
-                if held.contains(&signal.channel) {
-                    return;
-                }
-                held.push(signal.channel.clone());
             }
 
             // The receiver just woken sits in this worker's own queue. Handing the worker's
@@ -295,8 +285,9 @@ mod tests {
 
     /// `Source` sends to `Relay`, then `Witness`: two hops from the Connector. `Relay` sends to
     /// the Connector, then `Witness`: one hop. Both are held between their two sends, so when
-    /// the Connector disconnects, `Witness` has received neither signal yet. Its `connected`
-    /// is held too, so it has not logged that either.
+    /// the Connector disconnects, `Witness` has received neither signal yet. `connected` is held
+    /// between its sends too, so that a listener started before all of them went out would be
+    /// caught: `Witness`, the last, would hear something else first.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn lifecycle_signals_keep_their_place() {
         let log = Log::default();

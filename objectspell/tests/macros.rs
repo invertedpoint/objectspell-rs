@@ -1,7 +1,7 @@
 //! How the macros treat what you write.
 //!
-//! Declared in a nested module on purpose: a sender that came out private would still be
-//! callable from the module that declared it, so the mistake only shows from outside.
+//! The emitters are declared in a nested module on purpose: a sender that came out private would
+//! still be callable from the module that declared it, so the mistake only shows from outside.
 
 mod elsewhere {
     #[objectspell::emitter]

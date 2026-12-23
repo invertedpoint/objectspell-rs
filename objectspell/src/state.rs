@@ -369,7 +369,8 @@ mod tests {
     /// Run a listener for the one handler `dispatcher` over `ping`, the last signal of a topology
     /// that is stopping, and give what `Gate`'s listener then finds first in its queue.
     ///
-    /// Counting `ping` closes the topology, and from then on `Gate`, component 1, is refused.
+    /// If `ping` were counted before anything is emitted, the topology would close, and from then
+    /// on `Gate`, component 1, would be refused.
     async fn first_heard_from_the_last_signal(
         link: Link,
         scheme: &Arc<Scheme>,

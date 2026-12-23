@@ -41,8 +41,8 @@ pub trait Starter {
     async fn started();
 }
 
-/// Holds back `started` until the test lets it go, so that every other component is listening
-/// before the topology starts to shut down.
+/// Ends the topology with `started`, once the test lets it go. If the test never does, nothing ends
+/// the topology.
 #[objectspell::state]
 pub struct Starter {
     pub go: Arc<Notify>,
@@ -171,13 +171,12 @@ impl Pong for Ping {
     }
 }
 
-/// `Starter` comes first, so that the sends of `connected` to the three others are still to come
-/// when it answers on another worker. A component that is sent `connected` only after `started`
-/// could already be in flight would lose that race, and it is run many times because the race is
-/// short.
+/// If listeners started before `connected` was queued for everyone, `Starter`, first in the tuple,
+/// could answer on another worker before the three others were sent it, and they would log
+/// `started` first. That race is short, so the topology runs 1,000 times.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn every_components_first_signal_is_connected() {
-    for _ in 0..200 {
+    for _ in 0..1_000 {
         let go = Arc::new(Notify::new());
         let (first, second, third) = (log(), log(), log());
 

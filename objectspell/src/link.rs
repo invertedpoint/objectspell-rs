@@ -13,7 +13,8 @@ use crate::signal::Signal;
 /// A component's handle on the library's internals. Opaque: pass it on.
 ///
 /// The component's emitter and its listener keep one, and so does the task that empties its queue
-/// if its listener dies. It is cheap to clone.
+/// if its listener dies. It is cheap to clone. Whoever still keeps one after `connect()` has
+/// returned keeps the topology's queues in memory too, empty as they are.
 #[derive(Clone)]
 pub struct Link {
     scheme: Arc<Scheme>,

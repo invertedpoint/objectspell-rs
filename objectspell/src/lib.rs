@@ -87,12 +87,9 @@ pub mod emitter;
 /// Encoders for every emitter's signals (feature `serde`).
 #[cfg(feature = "serde")]
 pub mod encoding;
-/// A component's handle on the library's internals.
 pub mod link;
-/// Running a listener on this target's executor.
 pub mod listener;
 mod moments;
-/// The core that objectspell's internals are built on: two traits for points and schemes.
 pub mod omicron;
 mod points;
 /// The receiving half of a component.
@@ -102,7 +99,6 @@ mod scheme;
 pub mod signal;
 /// A component's queue, listener, and dispatch.
 pub mod state;
-/// Checking a topology before it starts.
 pub mod wiring;
 
 extern crate self as objectspell;

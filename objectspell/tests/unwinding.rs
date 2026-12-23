@@ -40,8 +40,8 @@ pub trait Starter {
     async fn started();
 }
 
-/// Holds back `started` until the test lets it go, so that every other component is listening
-/// before the topology starts to shut down.
+/// Ends the topology with `started`, once the test lets it go. If the test never does, nothing ends
+/// the topology.
 #[objectspell::state]
 pub struct Starter {
     pub go: Arc<Notify>,
@@ -87,11 +87,13 @@ impl Connector for Bystander {
     }
 }
 
-/// Panics in the `Connector` handler that `on` names. On `disconnecting` it sleeps first, so that
-/// its panic is the last thing to happen while the topology closes.
+/// Panics in the `Connector` handler that `on` names, and logs that name just before. On
+/// `disconnecting` it sleeps first, so that its panic is the last thing to happen while the
+/// topology closes.
 #[objectspell::state]
 pub struct Fragile {
     pub on: &'static str,
+    pub panicked: Log,
 }
 
 #[objectspell::receiver]
@@ -101,12 +103,14 @@ impl Connector for Fragile {
     async fn disconnecting(&self) {
         if self.on == "disconnecting" {
             tokio::time::sleep(Duration::from_millis(50)).await;
+            self.panicked.lock().unwrap().push(self.on.to_string());
             panic!("Fragile could not take it");
         }
     }
 
     async fn disconnected(&self) {
         if self.on == "disconnected" {
+            self.panicked.lock().unwrap().push(self.on.to_string());
             panic!("Fragile could not take it");
         }
     }
@@ -130,16 +134,17 @@ impl Connector for Stuck {
 #[tokio::test]
 async fn a_handler_that_panics_last_on_disconnecting_does_not_stop_the_close() {
     let go = Arc::new(Notify::new());
-    let seen = log();
+    let (seen, panicked) = (log(), log());
 
     go.notify_one();
     run(Connector::new().connect((
         Starter::init(go),
-        Fragile::init("disconnecting"),
+        Fragile::init("disconnecting", panicked.clone()),
         Bystander::init(seen.clone()),
     )))
     .await;
 
+    assert_eq!(entries(&panicked), ["disconnecting"]);
     assert_eq!(
         entries(&seen),
         ["connected", "disconnecting", "disconnected"]
@@ -149,16 +154,17 @@ async fn a_handler_that_panics_last_on_disconnecting_does_not_stop_the_close() {
 #[tokio::test]
 async fn a_handler_that_panics_on_disconnected_does_not_keep_connect_from_returning() {
     let go = Arc::new(Notify::new());
-    let seen = log();
+    let (seen, panicked) = (log(), log());
 
     go.notify_one();
     run(Connector::new().connect((
         Starter::init(go),
-        Fragile::init("disconnected"),
+        Fragile::init("disconnected", panicked.clone()),
         Bystander::init(seen.clone()),
     )))
     .await;
 
+    assert_eq!(entries(&panicked), ["disconnected"]);
     assert_eq!(
         entries(&seen),
         ["connected", "disconnecting", "disconnected"]

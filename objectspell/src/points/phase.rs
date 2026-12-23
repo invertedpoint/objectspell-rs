@@ -158,10 +158,10 @@ mod tests {
     #[tokio::test]
     async fn closed_resolves_once_the_topology_has_closed() {
         let (phase, scheme) = (Phase::new(), Recorder::default());
-        assert!(timeout(Duration::from_millis(20), phase.closed())
-            .await
-            .is_err());
+        // A wait of no time still looks once.
+        assert!(timeout(Duration::ZERO, phase.closed()).await.is_err());
         phase.on(&StopAsked, &scheme);
+        assert!(timeout(Duration::ZERO, phase.closed()).await.is_err());
         phase.on(&Quiet, &scheme);
         assert!(timeout(Duration::from_secs(5), phase.closed())
             .await

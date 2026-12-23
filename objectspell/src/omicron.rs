@@ -1,10 +1,9 @@
 //! The core that objectspell's own internals are built on, and that other libraries can build on
-//! too. It is two traits: [`On`](crate::omicron::On) and
-//! [`Trigger`](crate::omicron::Trigger).
+//! too. It is two traits: [`On`] and [`Trigger`].
 //!
 //! A *point* is one part of a library with one job. A *moment* is a note that points pass each
-//! other, such as "a signal was handled". A *scheme* lists, for each moment, the points that react
-//! to it, in order. Wiring lives in the scheme alone: a point never names another point.
+//! other, such as "somebody passed". A *scheme* lists, for each moment, the points that react to
+//! it, in order. Wiring lives in the scheme alone: a point never names another point.
 //!
 //! # A turnstile
 //!
@@ -16,7 +15,7 @@
 //!
 //! use objectspell::omicron::{On, Trigger};
 //!
-//! // Moments. `Passed` borrows, so its lifetime is written out wherever it is named.
+//! // Moments. `Passed` borrows, so its lifetime is written out wherever its type is named.
 //! struct Passed<'a> {
 //!     who: &'a str,
 //! }
@@ -92,16 +91,17 @@
 //!    because moments can come from many threads.
 //! 7. **Reactions that can run while a thread unwinds must not panic.** A reaction can run
 //!    inside a destructor, and a destructor can run while the thread unwinds from an earlier
-//!    panic. A panic that leaves a destructor during unwinding aborts the process. (If something
-//!    in between catches the panic, the process lives.) So such reactions take their locks with
+//!    panic. A panic that leaves a destructor during unwinding aborts the process, but one that is
+//!    caught inside the destructor does not. So such reactions take their locks with
 //!    `unwrap_or_else(PoisonError::into_inner)`, never `unwrap()`: the earlier panic may have
-//!    poisoned them. Not every build unwinds: with `panic = "abort"`, the default on
-//!    `wasm32-unknown-unknown` and `wasm32-wasip1` and a profile setting elsewhere, the first
-//!    panic aborts.
+//!    poisoned them. Not every build unwinds: with `panic = "abort"`, the default on some targets,
+//!    such as `wasm32-unknown-unknown` and `wasm32-wasip1`, and a profile setting on the rest, the
+//!    first panic aborts.
 //! 8. **Loops must end.** A moment that leads back to itself recurses until something stops it,
-//!    and a loop that nothing stops overflows the stack. The point that ends a loop records its
-//!    state before it triggers (rule 6), so the moment that comes back finds nothing to do. A
-//!    point that triggered first and recorded after would loop until the stack overflowed.
+//!    and a loop that nothing stops overflows the stack, or hangs in an optimised build. The point
+//!    that ends a loop records its state before it triggers (rule 6), so the moment that comes back
+//!    finds nothing to do. A point that triggered first and recorded after would never get to
+//!    recording.
 //! 9. **What outlives a reaction keeps a narrow handle.** `on` only lends the scheme, and a point
 //!    never keeps it. Whatever triggers after a reaction has returned, such as a task, keeps a
 //!    handle of the library's own that can trigger only the moments its holder causes.
@@ -122,7 +122,8 @@
 //! moments, where a `dyn Trigger<M>` names only one. If `dyn` schemes are wanted later, `On` would
 //! have to change first, in objectspell: adding `?Sized` to its `S` loosens a bound and breaks no
 //! impl. Only then could a point add `S: ?Sized` to its own impl. Doing only that half today fails
-//! with E0277 on `S`, and passing a `dyn Trigger<M>` to a point without it fails the same way.
+//! with E0277 on `S`, and passing a `dyn Trigger<M>` to a point without it fails with E0277 too, on
+//! `dyn Trigger<M>`.
 //!
 //! **A scheme is a concrete type.** A scheme that names its points by type has `Trigger` impls
 //! that hold without conditions. A scheme that is generic over its points sends the compiler in
