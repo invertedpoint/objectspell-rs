@@ -41,7 +41,8 @@ impl Link {
         self.scheme.trigger(StopAsked);
     }
 
-    /// The listener has finished a signal it took from `queue`.
+    /// A signal taken from `queue` is done: the listener has finished it, or drain has dropped it
+    /// from a dead listener's queue.
     pub(crate) fn handled(&self, queue: &UnboundedReceiver<Signal>) {
         let listener = self.component;
         self.scheme.trigger(Handled { listener, queue });

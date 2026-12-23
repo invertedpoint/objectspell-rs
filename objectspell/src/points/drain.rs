@@ -1,5 +1,6 @@
 //! Drain: empties the queue of a listener that has died, counting what is left as handled.
 
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Mutex, PoisonError};
 
 use crate::listener::ListenerHandle;
@@ -40,12 +41,17 @@ impl<S> On<ListenerDied, S> for Drain {
         // late send too, and then ends.
         let task = ListenerHandle::spawn(async move {
             while let Some(signal) = queue.recv().await {
-                drop(signal); // before it is counted: a parameter's own `Drop` may emit
+                // Dropped before it is counted, because a parameter's own `Drop` may emit. It may
+                // also panic, and then the rest of the queue still has to be counted, or the
+                // topology would never fall silent.
+                let _ = catch_unwind(AssertUnwindSafe(|| drop(signal)));
                 link.handled(&queue);
             }
         });
 
-        // Locked only now: no lock is held while the task is started.
+        // Locked only now. On a runtime that is shutting down, `spawn` drops the task at once, and
+        // the queue with it: a signal's parameters may then run code of their own, which must not
+        // happen under a lock.
         self.tasks
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -132,5 +138,60 @@ mod tests {
         finish(&scheme).await;
 
         drop(sender);
+    }
+
+    /// Panics when it is dropped.
+    struct Fuse;
+    impl Drop for Fuse {
+        fn drop(&mut self) {
+            panic!("a parameter that panics when it is dropped");
+        }
+    }
+
+    /// What is behind that signal is still counted, so the topology can still end.
+    #[tokio::test]
+    async fn a_parameter_that_panics_when_dropped_does_not_stop_the_drain() {
+        let (scheme, listener) = listening();
+        let (sender, mut queue) = unbounded_channel();
+        scheme.trigger(Sending { from: 0, copies: 2 });
+        sender
+            .send(Signal::new("Gone", "first").with_param("fuse", Fuse))
+            .unwrap();
+        sender.send(Signal::new("Gone", "second")).unwrap();
+        queue.close();
+
+        listener.died(queue, false);
+        finish(&scheme).await;
+
+        assert_eq!(scheme.ledger.totals(), (2, 2));
+    }
+
+    /// Emits when it is dropped.
+    struct Emits(Link);
+    impl Drop for Emits {
+        fn drop(&mut self) {
+            self.0.emitted(Signal::new("Gate", "dropped"));
+        }
+    }
+
+    /// The topology is stopping, so counting the signal first would close the topology, and what
+    /// its parameter emits would be refused.
+    #[tokio::test]
+    async fn what_a_dropped_parameter_emits_still_goes_out() {
+        let (scheme, listener) = listening();
+        let (live, mut heard) = unbounded_channel();
+        scheme.delivery.wire(vec![vec![], vec![live]]);
+        let (sender, mut queue) = unbounded_channel();
+        scheme.trigger(Sending { from: 0, copies: 1 });
+        sender
+            .send(Signal::new("Gone", "last").with_param("emits", Emits(listener.clone())))
+            .unwrap();
+        queue.close();
+
+        Link::new(&scheme, 0).stop_asked();
+        listener.died(queue, false);
+        finish(&scheme).await;
+
+        assert_eq!(heard.try_recv().unwrap().route, "dropped");
     }
 }

@@ -96,7 +96,8 @@ impl Trigger<Unrouted<'_>> for Scheme {
 
 impl Trigger<ListenerDied> for Scheme {
     fn trigger(&self, moment: ListenerDied) {
-        // The ledger first: the signal in hand is counted before the queue is given away.
+        // The signal in hand is counted before the queue is given away. Either order would end the
+        // same: whoever counts last finds the silence.
         self.ledger.on(&moment, self);
         self.drain.on(&moment, self);
     }
@@ -168,6 +169,7 @@ pub(crate) mod pause {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::task::{Context, Wake, Waker};
 
     use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 
@@ -215,5 +217,35 @@ mod tests {
 
         assert!(scheme.phase.is_closed());
         assert_eq!(scheme.ledger.totals(), (0, 0));
+    }
+
+    /// Emits as soon as a signal lands in the queue it waits on. Tokio wakes a waiting receiver
+    /// inside `send`, so this runs before the sender's next step, on the same thread.
+    struct EmitsWhenWoken(Link);
+    impl Wake for EmitsWhenWoken {
+        fn wake(self: Arc<Self>) {
+            self.0.emitted(Signal::new("Gate", "late"));
+        }
+    }
+
+    #[test]
+    fn a_signal_emitted_as_disconnected_lands_is_refused() {
+        let (scheme, connector, listener) = pair();
+        let (to_listener, mut queue) = unbounded_channel();
+        let (to_other, mut other) = unbounded_channel();
+        scheme
+            .delivery
+            .wire(vec![vec![to_listener], vec![to_other]]);
+        connector.stop_asked();
+        assert_eq!(taken(&mut queue), ["disconnecting"]);
+        let waker = Waker::from(Arc::new(EmitsWhenWoken(listener.clone())));
+        assert!(queue
+            .poll_recv(&mut Context::from_waker(&waker))
+            .is_pending());
+
+        listener.handled(&queue);
+
+        assert_eq!(taken(&mut queue), ["disconnected"]);
+        assert!(taken(&mut other).is_empty());
     }
 }
