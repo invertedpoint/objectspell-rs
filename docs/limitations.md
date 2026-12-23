@@ -31,7 +31,8 @@ Two receivers of one component can't sit in the same module if their channels sh
 Say `Chat` listens to the `Connector`, and to a `Socket` that also has a signal called `connected`.
 The compiler then stops with E0428 and names a `ChatDispatcherconnected` that you never wrote: the
 macro makes one private struct for each handler, and leaves the channel out of its name. Put one of
-the two receivers in a module of its own.
+the two receivers in a module of its own, and bring `Chat` in there with `use`: the macro doesn't
+take a path such as `super::Chat`.
 
 ## Signal arguments must be `Clone + Send + Sync + 'static`
 

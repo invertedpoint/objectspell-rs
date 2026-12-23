@@ -96,8 +96,10 @@ disconnected, nobody does.
 - **On `disconnected`, finish what carries work out of the topology:** flush, write trailers, let
   sessions send what is queued. `connect()` waits for these handlers, so this is the place for
   cleanup that needs `.await`. A release that needs none can stay in `Drop`. Components hear
-  `disconnected` in no fixed order: if one cleanup has to come before another, start the first on
-  `disconnecting`, and let it tell the second with a signal.
+  `disconnected` in no fixed order: if one cleanup has to come before another, do the second after
+  `connect()` has returned. If the first does not have to wait for work in progress, it can move to
+  `disconnecting` instead: `disconnected` goes out only once every `disconnecting` handler has
+  returned.
 - **What a `disconnected` handler emits is not delivered.** Nobody is listening any more, so each
   such emit prints one line on stderr, for example `Y.completed was emitted after disconnected
   and was not delivered`. A timer or task that was not stopped on `disconnecting` is out of

@@ -5,10 +5,9 @@
 Built in 0.3.0. Breaking for code that implements `AnyState`, calls its methods, drives
 `EmitterCore` or `StateCore` by hand, or names `Topology`. Components written with the macros need
 no change. Their topologies do what they did, apart from the mistakes of 0.2.0 that the CHANGELOG
-lists under "Fixed", and from the order in which the components hear `disconnected` on a runtime
-with one thread (see "What gets simpler"). Two public modules are new: `objectspell::omicron`, the
-small core that the internals are built on, and `objectspell::link`. `objectspell::topology` is
-gone.
+lists under "Fixed", and from the order in which the components can hear `disconnected` (see "What
+gets simpler"). Two public modules are new: `objectspell::omicron`, the small core that the
+internals are built on, and `objectspell::link`. `objectspell::topology` is gone.
 
 This document sets two conditions for the release. The first was met: portalcraft-rs has tried the
 core, and the two traits needed no change (see "omicron for other libraries"). The second, the
@@ -226,8 +225,8 @@ as easily as the first. Two options were weighed:
 
 Only the first was chosen for 0.3.0, for two reasons:
 
-- The rebuild promises no change in behaviour. "The same first mistake as 0.2.0" is one of the
-  checks that prove it.
+- The rebuild is meant to keep behaviour as it was. "The same first mistake as 0.2.0" is one of the
+  checks for that.
 - A list changes `WiringError` or `connect()`'s error type, and portalcraft's tests match on
   `WiringError::MissingRoutes`. [Runtime error reporting](../proposals/runtime-error-reporting.md)
   changes that error type anyway, so the list belongs there: users then meet one break instead of
@@ -612,9 +611,9 @@ takes the handles out of their list first and waits for them after.
   every listener had died, although nobody had called `disconnect()`. 0.2.0 goes on waiting, and so
   does this. The check now runs on listener threads, so two of them can find silence at once.
   Phase's compare-and-swap lets only one of them close the topology. Usually that is the listener
-  that handled the last signal, and it finds `disconnected` in its own queue at once. So on a
-  runtime with one thread its handler runs first, and the others follow in the order of the tuple,
-  which 0.2.0 kept for all of them.
+  that handled the last signal before the close, and it finds `disconnected` in its own queue at
+  once. So on a current-thread runtime, and in browsers, its handler runs first, and the others
+  follow in the order of the tuple, which 0.2.0 kept for all of them.
 - **A dead listener's queue gets a plain loop.** Drain spawns a task that receives what is left in
   the queue and triggers `Handled` for each signal. Tokio's `recv()` on a closed queue returns
   `None` only once no send is still under way: an unbounded send counts itself before it pushes, and

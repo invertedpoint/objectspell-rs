@@ -27,11 +27,13 @@ that implements `AnyState` or calls its methods, drives `EmitterCore` or `StateC
   a copy, so a signal with one listener isn't copied at all. In our benchmark, passing a signal
   along a line of components takes about 20% less time than in 0.2.0, and sending one to eight
   listeners about 7% less. Starting a topology of ten components takes about 10% less.
-- **`disconnected` handlers can run in another order,** for everybody. On a runtime with one thread,
-  0.2.0 ran them in the order of the tuple. Now the component that handled the last signal usually
-  goes first, and the others follow in that order. No order between components was ever promised
-  (see "Message order" in docs/lifecycle.md). If one cleanup has to come before another, start the
-  first on `disconnecting`, and let it tell the second with a signal.
+- **`disconnected` handlers can run in another order,** for everybody. On a current-thread runtime,
+  such as the one `#[tokio::test]` makes, and in browsers, 0.2.0 ran them in the order of the tuple.
+  Now the component that handled the last signal before `disconnected` usually goes first, and the
+  others follow in that order. No order between components was ever promised (see "Message order" in
+  docs/lifecycle.md). If one cleanup has to come before another, do the second after `connect()` has
+  returned. If the first doesn't have to wait for work in progress, it can move to `disconnecting`
+  instead.
 - **`AnyState` has four methods, none of them async,** in place of eight async ones:
   - `facts()` replaces `emitter_name`, `emitter_routes`, `channels` and `declared_routes`. It lends
     one `Facts`. Make it once with `Facts::new(name)`, set its fields `routes`, `channels` and
