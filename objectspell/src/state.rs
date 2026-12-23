@@ -366,26 +366,73 @@ mod tests {
         }
     }
 
+    /// Run a listener for the one handler `dispatcher` over `ping`, the last signal of a topology
+    /// that is stopping, and give what `Gate`'s listener then finds first in its queue.
+    ///
+    /// Counting `ping` closes the topology, and from then on `Gate`, component 1, is refused.
+    async fn first_heard_from_the_last_signal(
+        link: Link,
+        scheme: &Arc<Scheme>,
+        dispatcher: Box<dyn SignalDispatcher>,
+        ping: Signal,
+    ) -> Option<String> {
+        let (live, mut heard) = mpsc::unbounded_channel();
+        scheme.delivery.wire(vec![vec![], vec![live]]);
+        let mut core = StateCore::new();
+        core.register(dispatcher);
+        scheme.trigger(Sending { from: 0, copies: 1 });
+        core.sender().send(ping).unwrap();
+
+        Link::new(scheme, 0).stop_asked();
+        let listener = core.spawn_listener(link).expect("it listens to Pinger");
+        drop(core); // the last sender: the queue ends after its one signal, and so does the listener
+        listener.finished().await;
+
+        heard.try_recv().ok().map(|signal| signal.route)
+    }
+
     /// The topology is stopping, so counting the signal first would close the topology, and what its
     /// parameter emits would be refused.
     #[tokio::test]
     async fn what_a_dropped_parameter_emits_still_goes_out() {
         let scheme = Arc::new(Scheme::new(2));
         let link = Link::new(&scheme, 1);
-        let (live, mut heard) = mpsc::unbounded_channel();
-        scheme.delivery.wire(vec![vec![], vec![live]]);
-        let mut core = StateCore::new();
-        core.register(Box::new(Probe));
-        scheme.trigger(Sending { from: 0, copies: 1 });
-        core.sender()
-            .send(Signal::new("Pinger", "ping").with_param("parting", Parting(link.clone())))
-            .unwrap();
+        let ping = Signal::new("Pinger", "ping").with_param("parting", Parting(link.clone()));
 
-        Link::new(&scheme, 0).stop_asked();
-        let listener = core.spawn_listener(link).expect("it listens to Pinger");
-        drop(core); // the last sender: the queue ends after its one signal, and so does the listener
-        listener.finished().await;
+        let heard = first_heard_from_the_last_signal(link, &scheme, Box::new(Probe), ping).await;
 
-        assert_eq!(heard.try_recv().unwrap().route, "parted");
+        assert_eq!(heard.as_deref(), Some("parted"));
+    }
+
+    /// A handler of `Pinger.ping` that emits `Gate.answered`.
+    struct Answers(Link);
+
+    #[async_trait::async_trait]
+    impl SignalDispatcher for Answers {
+        fn channel(&self) -> &'static str {
+            "Pinger"
+        }
+
+        fn route(&self) -> &'static str {
+            "ping"
+        }
+
+        async fn dispatch(&self, _signal: &Signal) {
+            self.0.emitted(Signal::new("Gate", "answered"));
+        }
+    }
+
+    /// The topology is stopping, so counting the signal before its handler has returned would close
+    /// the topology, and what the handler emits would be refused.
+    #[tokio::test]
+    async fn what_a_handler_emits_is_counted_before_its_own_signal() {
+        let scheme = Arc::new(Scheme::new(2));
+        let link = Link::new(&scheme, 1);
+        let answers = Box::new(Answers(link.clone()));
+        let ping = Signal::new("Pinger", "ping");
+
+        let heard = first_heard_from_the_last_signal(link, &scheme, answers, ping).await;
+
+        assert_eq!(heard.as_deref(), Some("answered"));
     }
 }
