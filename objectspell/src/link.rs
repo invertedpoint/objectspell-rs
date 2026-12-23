@@ -32,8 +32,7 @@ impl Link {
 
     /// The component emitted `signal`.
     pub(crate) fn emitted(&self, signal: Signal) {
-        let from = self.component;
-        self.scheme.trigger(Emitted { from, signal });
+        self.scheme.trigger(Emitted::new(self.component, signal));
     }
 
     /// `disconnect()` was called.

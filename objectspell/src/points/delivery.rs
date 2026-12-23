@@ -1,5 +1,5 @@
-//! Delivery: puts a component's signal into every queue that listens to it, and refuses once the
-//! topology is closed.
+//! Delivery: puts a component's signal into every queue that listens to it, a copy into each but
+//! the last, which gets the signal itself. It refuses once the topology is closed.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
@@ -86,14 +86,15 @@ where
 {
     fn on(&self, moment: &Emitted, scheme: &S) {
         let queues = self.queues(moment.from);
-        if queues.is_empty() {
+        let Some((last, others)) = queues.split_last() else {
             return;
-        }
+        };
+        let Some(signal) = moment.signal.take() else {
+            return;
+        };
 
         if self.closed.load(Ordering::SeqCst) && moment.from != CONNECTOR {
-            scheme.trigger(Refused {
-                signal: &moment.signal,
-            });
+            scheme.trigger(Refused { signal: &signal });
             return;
         }
 
@@ -104,15 +105,21 @@ where
             copies: queues.len() as u64,
         });
 
-        for queue in queues {
-            if queue.send(moment.signal.clone()).is_err() {
+        for queue in others {
+            if queue.send(signal.clone()).is_err() {
                 // A dead or stopped queue: the copy never existed.
                 scheme.trigger(NotSent { from: moment.from });
             } else {
-                scheme.trigger(Sent {
-                    signal: &moment.signal,
-                });
+                scheme.trigger(Sent { signal: &signal });
             }
+        }
+
+        // The last listener gets the signal itself: one copy less for every signal.
+        if let Err(unsent) = last.send(signal) {
+            // Taken back first: a parameter may panic as it is dropped, and the count must be right
+            // by then.
+            scheme.trigger(NotSent { from: moment.from });
+            drop(unsent);
         }
     }
 }
@@ -120,6 +127,7 @@ where
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    use std::panic::{catch_unwind, AssertUnwindSafe};
 
     use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
@@ -131,10 +139,7 @@ mod tests {
     use crate::signal::Signal;
 
     fn opened(from: usize) -> Emitted {
-        Emitted {
-            from,
-            signal: Signal::new("Gate", "opened"),
-        }
+        Emitted::new(from, Signal::new("Gate", "opened"))
     }
 
     fn live() -> (UnboundedSender<Signal>, UnboundedReceiver<Signal>) {
@@ -179,14 +184,67 @@ mod tests {
     #[test]
     fn copies_go_out_in_list_order_and_a_failed_one_is_not_sent() {
         let (delivery, scheme) = (Delivery::new(), Recorder::default());
-        let (sender, mut queue) = live();
-        delivery.wire(vec![vec![], vec![dead(), sender]]);
+        let ((first, mut first_queue), (last, mut last_queue)) = (live(), live());
+        delivery.wire(vec![vec![], vec![dead(), first, last]]);
         delivery.on(&opened(1), &scheme);
         assert_eq!(
             scheme.taken(),
-            ["sending 2 from 1", "not sent from 1", "sent Gate.opened"]
+            ["sending 3 from 1", "not sent from 1", "sent Gate.opened"]
+        );
+        assert_eq!(first_queue.try_recv().unwrap().route, "opened");
+        assert_eq!(last_queue.try_recv().unwrap().route, "opened");
+    }
+
+    #[test]
+    fn the_last_listener_gets_the_signal_itself_and_the_others_get_copies() {
+        let (delivery, scheme) = (Delivery::new(), Recorder::default());
+        let ((first, mut first_queue), (last, mut last_queue)) = (live(), live());
+        delivery.wire(vec![vec![], vec![first, last]]);
+        let signal = Signal::new("Gate", "opened");
+        // Where the signal keeps its channel's name. A copy keeps its own somewhere else.
+        let own = signal.channel.as_ptr();
+
+        delivery.on(&Emitted::new(1, signal), &scheme);
+
+        assert_ne!(first_queue.try_recv().unwrap().channel.as_ptr(), own);
+        assert_eq!(last_queue.try_recv().unwrap().channel.as_ptr(), own);
+    }
+
+    #[test]
+    fn a_last_copy_that_fails_is_not_sent_either() {
+        let (delivery, scheme) = (Delivery::new(), Recorder::default());
+        let (sender, mut queue) = live();
+        delivery.wire(vec![vec![], vec![sender, dead()]]);
+        delivery.on(&opened(1), &scheme);
+        assert_eq!(
+            scheme.taken(),
+            ["sending 2 from 1", "sent Gate.opened", "not sent from 1"]
         );
         assert_eq!(queue.try_recv().unwrap().route, "opened");
+    }
+
+    /// Panics when it is dropped.
+    struct Fuse;
+    impl Drop for Fuse {
+        fn drop(&mut self) {
+            panic!("a parameter that panics when it is dropped");
+        }
+    }
+
+    /// A dead queue gives the signal back, and delivery drops it. A copy that is still counted by then
+    /// would stay counted, and the topology could never close.
+    #[test]
+    fn a_parameter_that_panics_when_dropped_leaves_no_failed_copy_counted() {
+        let (delivery, scheme) = (Delivery::new(), Recorder::default());
+        delivery.wire(vec![vec![], vec![dead()]]);
+        let signal = Signal::new("Gate", "opened").with_param("fuse", Fuse);
+
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            delivery.on(&Emitted::new(1, signal), &scheme);
+        }));
+
+        assert!(result.is_err());
+        assert_eq!(scheme.taken(), ["sending 1 from 1", "not sent from 1"]);
     }
 
     #[test]
@@ -217,11 +275,12 @@ mod tests {
     #[test]
     fn the_lifecycle_emitter_sends_after_the_topology_is_closed() {
         let (delivery, scheme) = (Delivery::new(), Recorder::default());
-        let (sender, _queue) = live();
+        let (sender, mut queue) = live();
         delivery.wire(vec![vec![sender]]);
         delivery.on(&Closed, &scheme);
         delivery.on(&opened(CONNECTOR), &scheme);
-        assert_eq!(scheme.taken(), ["sending 1 from 0", "sent Gate.opened"]);
+        assert_eq!(scheme.taken(), ["sending 1 from 0"]);
+        assert_eq!(queue.try_recv().unwrap().route, "opened");
     }
 
     #[test]

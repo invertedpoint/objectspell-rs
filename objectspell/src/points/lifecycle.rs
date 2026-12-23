@@ -10,10 +10,7 @@ pub(crate) struct Lifecycle;
 
 impl Lifecycle {
     fn emit<S: Trigger<Emitted>>(scheme: &S, route: &str) {
-        scheme.trigger(Emitted {
-            from: CONNECTOR,
-            signal: Signal::new("Connector", route),
-        });
+        scheme.trigger(Emitted::new(CONNECTOR, Signal::new("Connector", route)));
     }
 }
 

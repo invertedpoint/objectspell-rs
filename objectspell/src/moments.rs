@@ -64,13 +64,25 @@ pub(crate) struct Closed;
 pub(crate) struct Emitted {
     /// The emitting component.
     pub(crate) from: usize,
-    /// The signal.
-    pub(crate) signal: Signal,
+    /// The signal, handed over in a cell because a reaction is only lent the moment. Delivery takes
+    /// it, once.
+    pub(crate) signal: Cell<Option<Signal>>,
 }
 
-/// One copy of a signal was queued.
+impl Emitted {
+    /// Component `from` emitted `signal`.
+    pub(crate) fn new(from: usize, signal: Signal) -> Self {
+        Self {
+            from,
+            signal: Cell::new(Some(signal)),
+        }
+    }
+}
+
+/// One copy of a signal was queued, and the next is still to go out. After the last there is nothing
+/// left to lend, so this is not triggered for it.
 pub(crate) struct Sent<'a> {
-    /// The signal that was queued.
+    /// The signal whose copy was queued.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) signal: &'a Signal,
 }

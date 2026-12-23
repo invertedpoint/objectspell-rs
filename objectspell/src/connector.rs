@@ -191,8 +191,8 @@ mod tests {
             .unwrap();
     }
 
-    /// Hold every send of `Connector.connected` for 50 ms, and `Source.happened` and
-    /// `Relay.completed` after their first send, once each.
+    /// Hold `Connector.connected` for 50 ms between each two of its sends, and `Source.happened`
+    /// and `Relay.completed` after their first send, once each.
     fn hold_the_lifecycle_and_two_broadcasts() {
         let held = Mutex::new(Vec::new());
 

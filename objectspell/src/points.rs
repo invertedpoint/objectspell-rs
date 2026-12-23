@@ -112,9 +112,10 @@ mod recorder {
     }
     impl Trigger<Emitted> for Recorder {
         fn trigger(&self, moment: Emitted) {
+            let signal = moment.signal.take().expect("nobody has taken it yet");
             self.write(&format!(
                 "emitted {} {}.{}",
-                moment.from, moment.signal.channel, moment.signal.route
+                moment.from, signal.channel, signal.route
             ));
         }
     }

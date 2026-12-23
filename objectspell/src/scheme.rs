@@ -244,7 +244,7 @@ pub(crate) mod pause {
 
     static HOOK: Mutex<Option<Hook>> = Mutex::new(None);
 
-    /// Call `hook` after every send of every broadcast, on the sending thread.
+    /// Call `hook` between two sends of every broadcast, on the sending thread.
     pub(crate) fn set(hook: impl Fn(&Signal) + Send + Sync + 'static) {
         *HOOK.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(hook));
     }
