@@ -69,6 +69,7 @@ it is:
 | `reports.rs` | the lines written to stderr, checked by running the test again | one |
 | `validation.rs` | the three wiring errors | none, though it does call `connect()` |
 | `macros.rs` | what the macros generate | none |
+| `one_module.rs` | a component and all its receivers in one module | one |
 | `lints.rs` | the macros emit nothing undocumented | none |
 | `listener.rs` | a started listener can be waited on, however it ends | none |
 | `encoding.rs` | the encoders of the `serde` feature, which it needs | none |

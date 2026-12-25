@@ -76,6 +76,10 @@ that implements `AnyState` or calls its methods, drives `EmitterCore` or `StateC
   between.
 - **`connected` is the first signal in every queue** even if a component emits from a thread of its
   own while the topology starts. In 0.2.0 its signal could come first.
+- **Two receivers of one component can share a module even if their channels share a signal name,**
+  for everybody. In 0.2.0 that didn't compile: E0428 named a struct that the macro had made. It
+  happened, for example, to a component that listens to the `Connector` and to a `Socket` with a
+  `connected` of its own.
 - **The README's links work on crates.io,** and the library's name is written `objectspell`
   everywhere.
 

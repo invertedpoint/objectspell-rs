@@ -333,9 +333,9 @@ pub fn state(_attr: TokenStream, item: TokenStream) -> TokenStream {
 // ============================================================================
 
 /// The `#[objectspell::receiver]` macro parses an `impl ChannelName for StructName { ... }` block.
-/// It drops the trait bound to make it an inherent impl block on `StructName`, and generates
-/// `SignalDispatcher` structs for each method. It then submits an `objectspell::inventory`
-/// registration so those dispatchers are attached automatically by `into_state()`.
+/// `ChannelName` is only a name: the block becomes an impl of a private trait that the macro
+/// declares next to it. Each method also gets a `SignalDispatcher` struct, and one
+/// `objectspell::inventory` registration lets `into_state()` attach those structs.
 #[proc_macro_attribute]
 pub fn receiver(_args: TokenStream, input: TokenStream) -> TokenStream {
     let mut impl_block = parse_macro_input!(input as ItemImpl);
@@ -374,7 +374,13 @@ pub fn receiver(_args: TokenStream, input: TokenStream) -> TokenStream {
             let sig_name = &method.sig.ident;
             let sig_name_str = sig_name.to_string();
             let struct_name_str = quote!(#self_ty).to_string().replace(" ", "");
-            let dispatcher_name = format_ident!("{}Dispatcher{}", struct_name_str, sig_name_str);
+            // All receivers of a component can share a module, so the channel is in the name too.
+            let dispatcher_name = format_ident!(
+                "{}Dispatcher{}_{}",
+                struct_name_str,
+                channel_name,
+                sig_name_str
+            );
 
             let mut extractors = Vec::new();
             let mut call_args = Vec::new();
