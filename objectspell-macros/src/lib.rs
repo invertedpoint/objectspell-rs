@@ -178,8 +178,8 @@ pub fn emitter(_attr: TokenStream, item: TokenStream) -> TokenStream {
 // ============================================================================
 
 /// The `#[objectspell::state]` macro parses a `pub struct StructName { ... }` definition.
-/// It injects `state_core` and `emitter_core` fields, and generates `init` and `into_state`
-/// as well as the implementation for `AnyState`.
+/// It injects an `emitter_core` field, and generates `init` and `into_state` as well as the
+/// implementation for `AnyState`.
 #[proc_macro_attribute]
 pub fn state(_attr: TokenStream, item: TokenStream) -> TokenStream {
     let mut struct_def = parse_macro_input!(item as ItemStruct);
@@ -198,14 +198,9 @@ pub fn state(_attr: TokenStream, item: TokenStream) -> TokenStream {
         }
 
         use syn::parse::Parser;
-        // `pub` so generated code can reach them, `doc(hidden)` because they are plumbing:
-        // they would otherwise appear on the user's own documentation, and trip `missing_docs`
-        // in a crate that denies it.
-        fields.named.push(
-            syn::Field::parse_named
-                .parse2(quote! { #[doc(hidden)] pub state_core: objectspell::StateCore })
-                .unwrap(),
-        );
+        // `pub` so generated code can reach it, `doc(hidden)` because it is plumbing: it would
+        // otherwise appear on the user's own documentation, and trip `missing_docs` in a crate
+        // that denies it.
         fields.named.push(
             syn::Field::parse_named
                 .parse2(quote! { #[doc(hidden)] pub emitter_core: objectspell::EmitterCore })
@@ -214,8 +209,6 @@ pub fn state(_attr: TokenStream, item: TokenStream) -> TokenStream {
     } else if let syn::Fields::Unit = struct_def.fields {
         let new_fields: syn::FieldsNamed = syn::parse2(quote! {
             {
-                #[doc(hidden)]
-                pub state_core: objectspell::StateCore,
                 #[doc(hidden)]
                 pub emitter_core: objectspell::EmitterCore,
             }
@@ -228,7 +221,7 @@ pub fn state(_attr: TokenStream, item: TokenStream) -> TokenStream {
         return syn::Error::new_spanned(
             &struct_def,
             "#[objectspell::state] needs a struct with named fields, or no fields at all. \
-             A tuple struct has nowhere to put the queue and emitter it injects.",
+             A tuple struct has nowhere to put the emitter it injects.",
         )
         .to_compile_error()
         .into();
@@ -240,11 +233,10 @@ pub fn state(_attr: TokenStream, item: TokenStream) -> TokenStream {
         #struct_def
 
         impl #name {
-            /// Initializes the component with its fields + auto-injected core fields.
+            /// Initializes the component with its fields + the auto-injected emitter.
             pub fn init(#(#init_params),*) -> Self {
                 Self {
                     #(#init_assigns,)*
-                    state_core: objectspell::StateCore::new(),
                     emitter_core: objectspell::EmitterCore::new(#channel_name),
                 }
             }
@@ -254,22 +246,35 @@ pub fn state(_attr: TokenStream, item: TokenStream) -> TokenStream {
             /// Attaches every receiver written for it, then the built-in Connector receiver,
             /// which ends its listener on `disconnected`. Normally called for you by `connect()`.
             pub fn into_state(self) -> Box<dyn objectspell::AnyState> {
-                let arc_self = std::sync::Arc::new(objectspell::tokio::sync::Mutex::new(self));
-                let arc_any = std::sync::Arc::clone(&arc_self) as std::sync::Arc<dyn std::any::Any + Send + Sync>;
                 let target_id = std::any::TypeId::of::<#name>();
-
-                if let Ok(mut lock) = arc_self.try_lock() {
-                    for reg in objectspell::inventory::iter::<objectspell::DispatcherRegistration> {
-                        if (reg.target_type)() == target_id {
-                            (reg.register)(&mut lock.state_core, std::sync::Arc::clone(&arc_any));
-                        }
+                // The name and what is sent: neither depends on the receivers.
+                let mut facts = objectspell::Facts::new(self.emitter_core.channel_name.clone());
+                facts.routes = objectspell::emitter_routes_of(target_id);
+                // A clone of the slot, so that the link can be set without the component's lock.
+                let slot = self.emitter_core.link_slot();
+                // Made here and kept outside the component, so its listener starts without its lock.
+                let mut core = objectspell::StateCore::new();
+                let component = std::sync::Arc::new(objectspell::tokio::sync::Mutex::new(self));
+                // Every receiver written for this component. The dispatchers hold the component
+                // and stay outside it, so one that is never started is still freed.
+                let arc_any = std::sync::Arc::clone(&component) as std::sync::Arc<dyn std::any::Any + Send + Sync>;
+                for reg in objectspell::inventory::iter::<objectspell::DispatcherRegistration> {
+                    if (reg.target_type)() == target_id {
+                        (reg.register)(&mut core, std::sync::Arc::clone(&arc_any));
                     }
-                    // After the hand-written receivers, so that on a shared route theirs runs first.
-                    lock.state_core.install_connector_receiver();
-                } else {
-                    panic!("newly created state cannot already be locked");
                 }
-                Box::new(#wrapper_name { inner: arc_self })
+                // Read before the built-in receiver is there: only what was written is checked.
+                facts.declared = core.registered();
+                // After the hand-written receivers, so that on a shared route theirs runs first.
+                core.install_connector_receiver();
+                // Read after it: wiring must bring the built-in receiver its signals too.
+                facts.channels = core.registered().into_keys().collect();
+                Box::new(#wrapper_name {
+                    _component: component,
+                    facts,
+                    slot,
+                    core: std::sync::Mutex::new(core),
+                })
             }
         }
 
@@ -283,7 +288,6 @@ pub fn state(_attr: TokenStream, item: TokenStream) -> TokenStream {
             fn default() -> Self {
                 Self {
                     #(#init_assigns: Default::default(),)*
-                    state_core: objectspell::StateCore::new(),
                     emitter_core: objectspell::EmitterCore::new(#channel_name),
                 }
             }
@@ -291,39 +295,32 @@ pub fn state(_attr: TokenStream, item: TokenStream) -> TokenStream {
 
         #[doc(hidden)]
         pub struct #wrapper_name {
-            pub inner: std::sync::Arc<objectspell::tokio::sync::Mutex<#name>>
+            /// Never read: it keeps the component alive until `connect()` returns, even one that
+            /// listens to nothing.
+            _component: std::sync::Arc<objectspell::tokio::sync::Mutex<#name>>,
+            facts: objectspell::Facts,
+            slot: objectspell::LinkSlot,
+            core: std::sync::Mutex<objectspell::StateCore>,
         }
 
-        #[objectspell::async_trait]
+        impl #wrapper_name {
+            fn core(&self) -> std::sync::MutexGuard<'_, objectspell::StateCore> {
+                self.core.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+            }
+        }
+
         impl objectspell::AnyState for #wrapper_name {
-            async fn start_listener(&self, topology: &objectspell::Topology) -> Option<objectspell::ListenerHandle> {
-                self.inner.lock().await.state_core.spawn_listener(topology)
+            fn facts(&self) -> &objectspell::Facts {
+                &self.facts
             }
-            async fn sender(&self) -> Option<objectspell::tokio::sync::mpsc::UnboundedSender<objectspell::Signal>> {
-                let lock = self.inner.lock().await;
-                Some(lock.state_core.sender())
+            fn queue(&self) -> Option<objectspell::tokio::sync::mpsc::UnboundedSender<objectspell::Signal>> {
+                Some(self.core().sender())
             }
-            async fn channels(&self) -> Vec<String> {
-                let lock = self.inner.lock().await;
-                lock.state_core.channels()
+            fn take_link(&self, link: objectspell::Link) {
+                self.slot.set(link);
             }
-            async fn emitter_name(&self) -> String {
-                let lock = self.inner.lock().await;
-                lock.emitter_core.channel_name.clone()
-            }
-            async fn emitter_routes(&self) -> Vec<&'static str> {
-                objectspell::emitter_routes_of(std::any::TypeId::of::<#name>())
-            }
-            async fn declared_routes(&self) -> std::collections::HashMap<String, std::collections::BTreeSet<String>> {
-                self.inner.lock().await.state_core.declared_routes().clone()
-            }
-            async fn broadcast(&self, signal: objectspell::Signal) {
-                let lock = self.inner.lock().await;
-                lock.emitter_core.broadcast(signal);
-            }
-            async fn connect_receiver(&self, sender: objectspell::tokio::sync::mpsc::UnboundedSender<objectspell::Signal>, topology: &objectspell::Topology) {
-                let mut lock = self.inner.lock().await;
-                lock.emitter_core.connect(sender, topology);
+            fn start_listener(&self, link: objectspell::Link) -> Option<objectspell::ListenerHandle> {
+                self.core().spawn_listener(link)
             }
         }
     };
@@ -336,9 +333,9 @@ pub fn state(_attr: TokenStream, item: TokenStream) -> TokenStream {
 // ============================================================================
 
 /// The `#[objectspell::receiver]` macro parses an `impl ChannelName for StructName { ... }` block.
-/// It drops the trait bound to make it an inherent impl block on `StructName`, and generates
-/// `SignalDispatcher` structs for each method. It then submits an `objectspell::inventory`
-/// registration so those dispatchers are attached automatically by `into_state()`.
+/// `ChannelName` is only a name: the block becomes an impl of a private trait that the macro
+/// declares next to it. Each method also gets a `SignalDispatcher` struct, and one
+/// `objectspell::inventory` registration lets `into_state()` attach those structs.
 #[proc_macro_attribute]
 pub fn receiver(_args: TokenStream, input: TokenStream) -> TokenStream {
     let mut impl_block = parse_macro_input!(input as ItemImpl);
@@ -377,7 +374,13 @@ pub fn receiver(_args: TokenStream, input: TokenStream) -> TokenStream {
             let sig_name = &method.sig.ident;
             let sig_name_str = sig_name.to_string();
             let struct_name_str = quote!(#self_ty).to_string().replace(" ", "");
-            let dispatcher_name = format_ident!("{}Dispatcher{}", struct_name_str, sig_name_str);
+            // All receivers of a component can share a module, so the channel is in the name too.
+            let dispatcher_name = format_ident!(
+                "{}Dispatcher{}_{}",
+                struct_name_str,
+                channel_name,
+                sig_name_str
+            );
 
             let mut extractors = Vec::new();
             let mut call_args = Vec::new();

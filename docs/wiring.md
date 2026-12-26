@@ -46,7 +46,8 @@ One component per module — the component, its emitter block, and the receivers
 it — is the layout the examples use, and it scales. It is a convention here, not a requirement:
 because the trait position is discarded, a module can hold a component and any number of
 receivers without a name clash. `examples/pubsub/src/app.rs` has three receivers alongside the
-struct.
+struct. If a receiver sits in another module than its struct, bring the struct in with `use`: the
+macro takes a plain name there, not a path such as `super::App`.
 
 ```
 x.rs          pub struct X                  -> the component

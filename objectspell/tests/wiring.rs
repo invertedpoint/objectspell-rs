@@ -3,7 +3,7 @@
 //! Components are declared at module scope, not inside test functions: the `receiver` macro
 //! expands to an `inventory` submission, which needs item position.
 
-use objectspell::Topology;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[objectspell::emitter]
 pub trait Pinger {
@@ -23,48 +23,44 @@ impl Pinger for Ponger {
     }
 }
 
-#[tokio::test]
-async fn a_receiver_declared_in_a_test_binary_is_registered() {
+#[test]
+fn a_receiver_declared_in_a_test_binary_is_registered() {
     let ponger = Ponger::default().into_state();
-
-    let mut channels = ponger.channels().await;
-    channels.sort();
 
     // `Connector` is the built-in receiver every listening component is given, so that one
     // `disconnected` signal can stop it.
-    assert_eq!(channels, ["Connector", "Pinger"]);
+    assert_eq!(
+        ponger.facts().channels,
+        BTreeSet::from(["Connector".into(), "Pinger".into()])
+    );
 }
 
-#[tokio::test]
-async fn a_component_that_listens_to_nothing_gets_no_listener() {
+#[test]
+fn a_component_that_listens_to_nothing_has_no_channels() {
     let pinger = Pinger::default().into_state();
 
-    assert!(pinger.channels().await.is_empty());
-    assert!(pinger.start_listener(&Topology::new()).await.is_none());
+    assert!(pinger.facts().channels.is_empty());
 }
 
-#[tokio::test]
-async fn a_component_reports_the_routes_it_declares() {
+#[test]
+fn a_component_reports_the_routes_it_declares() {
     let pinger = Pinger::default().into_state();
-    assert_eq!(pinger.emitter_routes().await, ["ping"]);
+
+    assert_eq!(pinger.facts().name, "Pinger");
+    assert_eq!(pinger.facts().routes, ["ping"]);
 }
 
-#[tokio::test]
-async fn a_component_with_no_emitter_block_declares_no_routes() {
+#[test]
+fn a_component_with_no_emitter_block_declares_no_routes() {
     let ponger = Ponger::default().into_state();
-    assert!(ponger.emitter_routes().await.is_empty());
+    assert!(ponger.facts().routes.is_empty());
 }
 
-#[tokio::test]
-async fn declared_routes_exclude_the_built_in_connector_receiver() {
+#[test]
+fn declared_routes_exclude_the_built_in_connector_receiver() {
     let ponger = Ponger::default().into_state();
 
-    // `channels()` sees the injected built-in; `declared_routes()` must not.
-    let mut channels = ponger.channels().await;
-    channels.sort();
-    assert_eq!(channels, ["Connector", "Pinger"]);
-
-    let declared = ponger.declared_routes().await;
-    assert_eq!(declared.keys().collect::<Vec<_>>(), ["Pinger"]);
-    assert_eq!(declared["Pinger"].iter().collect::<Vec<_>>(), ["ping"]);
+    // `channels` sees the injected built-in; `declared` must not.
+    let written = BTreeMap::from([("Pinger".to_string(), BTreeSet::from(["ping".to_string()]))]);
+    assert_eq!(ponger.facts().declared, written);
 }

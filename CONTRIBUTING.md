@@ -35,6 +35,12 @@ cargo run -p pubsub
 cargo run -p pipeline
 ```
 
+## Where things live
+
+The internals are *points* that react to *moments*. Each point has one job and a file of its own in
+`objectspell/src/points/`. `objectspell/src/scheme.rs` lists who reacts to each moment, and in what order.
+The reasons are in the [design document](docs/design/2026-12-20-event-driven-internals.md).
+
 ## Writing tests
 
 Receivers register themselves through [`inventory`](https://docs.rs/inventory), which collects
@@ -52,17 +58,30 @@ it is:
 | File | What it covers | `Connector` receivers |
 |---|---|---|
 | `wiring.rs` | registration and declared routes | none — never calls `connect()` |
+| `by_hand.rs` | components written without the `state` macro, and their links | one, `Knocker` |
 | `shutdown.rs` | stopping a topology | one |
 | `ordering.rs` | work queued before shutdown | one |
 | `draining.rs` | work in progress and `disconnecting` emits are finished | one |
 | `panics.rs` | a panicking handler does not keep the topology from ending | one |
+| `running.rs` | when components start, how long they live, a dropped `connect()` | one |
+| `unwinding.rs` | a handler that panics while closing, a failing test while a topology runs | one |
+| `waiting.rs` | what `connect()` waits for | none |
+| `reports.rs` | the lines written to stderr, checked by running the test again | one |
 | `validation.rs` | the three wiring errors | none, though it does call `connect()` |
 | `macros.rs` | what the macros generate | none |
+| `one_module.rs` | a component and all its receivers in one module | one |
 | `lints.rs` | the macros emit nothing undocumented | none |
+| `listener.rs` | a started listener can be waited on, however it ends | none |
+| `encoding.rs` | the encoders of the `serde` feature, which it needs | none |
 | unit tests in `src/connector.rs` | `disconnect()` during a broadcast | one, `Relay` |
 
 The unit tests in `objectspell/src/` are a binary of their own, with one `Connector` receiver
 (`Relay`, in `connector.rs`), so any other topology connected there must contain a `Relay`.
+
+One more rule for them. Only `lifecycle_signals_keep_their_place` may send `Connector.connected`,
+or any `Source` or `Relay` signal, through a real `Scheme`: its pause hook is global to the binary
+and blocks on those. So a test of a point's reaction to `Accepted` calls the point with a
+`Recorder`, and never triggers `Accepted` on a real scheme.
 
 Three more things worth knowing:
 

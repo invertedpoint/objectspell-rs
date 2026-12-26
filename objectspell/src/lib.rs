@@ -11,8 +11,8 @@
 //! [`Connector`] wires a topology, queues `connected`, and starts it. It returns once the
 //! topology has shut down. That starts when something calls [`Connector::disconnect`], which
 //! announces it with `disconnecting` and stops nothing. Once nothing is queued and no handler is
-//! running, `connect()` emits `disconnected`, the last signal, and returns once its handlers have
-//! returned.
+//! running, whoever finds that silence sends `disconnected`, the last signal. `connect()` returns
+//! once its handlers have returned.
 //!
 //! # Example
 //!
@@ -87,29 +87,30 @@ pub mod emitter;
 /// Encoders for every emitter's signals (feature `serde`).
 #[cfg(feature = "serde")]
 pub mod encoding;
-/// Running a listener on this target's executor.
+pub mod link;
 pub mod listener;
+mod moments;
+pub mod omicron;
+mod points;
 /// The receiving half of a component.
 pub mod receiver;
+mod scheme;
 /// What travels between components.
 pub mod signal;
 /// A component's queue, listener, and dispatch.
 pub mod state;
-/// Telling when a topology has fallen silent.
-pub mod topology;
-/// Checking a topology before it starts.
 pub mod wiring;
 
 extern crate self as objectspell;
 
 // Re-export core types
-pub use any_state::AnyState;
+pub use any_state::{AnyState, Facts};
 pub use emitter::EmitterCore;
+pub use link::{Link, LinkSlot};
 pub use listener::ListenerHandle;
 pub use receiver::SignalDispatcher;
 pub use signal::Signal;
 pub use state::StateCore;
-pub use topology::Topology;
 pub use wiring::WiringError;
 
 pub use connector::Connector;

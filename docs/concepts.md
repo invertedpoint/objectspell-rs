@@ -1,6 +1,6 @@
 # Concepts
 
-ObjectSpell has four pieces. Everything else is built from them.
+objectspell has four pieces. Everything else is built from them.
 
 ## Emitter
 
@@ -39,8 +39,9 @@ impl X {
 }
 ```
 
-The macro injects the plumbing — a queue, a sender, and the map of receivers — and generates
-`init(..)`, `Default`, and `into_state()`.
+The macro injects the component's sending side and generates `init(..)`, `Default`, and
+`into_state()`. The last one makes its queue and collects its receivers, and `connect()` calls it
+for you.
 
 Each component owns an unbounded queue. Signals wait there and are handled in arrival order
 behind an exclusive lock, so a component never runs two handlers at once. That is why a handler
@@ -78,10 +79,10 @@ The Connector starts and stops the topology.
 Connector::new().connect((X::default(), Y::default())).await?;
 ```
 
-`connect` checks the wiring, links senders to listeners, queues `connected`, and starts every
-component. Calling `disconnect()` emits `disconnecting`, which stops nothing. Once the topology is
-silent, with nothing queued and no handler running, `connect()` emits `disconnected`, the last
-signal, and returns after every handler of it has. See [Lifecycle](lifecycle.md).
+`connect` checks the wiring, queues `connected`, links the components, and starts every one that
+listens. Calling `disconnect()` emits `disconnecting`, which stops nothing. Once the topology is
+silent, with nothing queued and no handler running, `disconnected` goes out. It is the last signal,
+and `connect()` returns after every handler of it has. See [Lifecycle](lifecycle.md).
 
 ## How a signal travels
 
@@ -90,7 +91,7 @@ Take `self.something_happened("OK Computer".to_string()).await` inside `X`:
 1. `X` broadcasts a signal carrying the **channel** `"X"` (the sending component's type name),
    the **route** `"something_happened"` (the method name), and the message
    `{"message": "OK Computer"}`.
-2. Every component with a receiver named `X` gets a copy in its queue.
+2. Every component with a receiver named `X` gets it in its queue.
 3. Each of those takes it off the queue and calls the handler registered at that channel and
    route.
 

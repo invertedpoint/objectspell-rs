@@ -5,10 +5,12 @@
 //! unchecked they surface far from their cause — as a component that never hears anything, a
 //! line on stderr, or a shutdown that never completes.
 
-use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 
 use crate::any_state::AnyState;
+use crate::moments::Collected;
+use crate::omicron::Trigger;
+use crate::scheme::Topology;
 
 /// A topology that cannot work, found before anything starts.
 pub enum WiringError {
@@ -86,60 +88,9 @@ impl fmt::Debug for WiringError {
 impl std::error::Error for WiringError {}
 
 /// Check a topology. Returns the first mistake found, or `Ok(())` if there is none.
-///
-/// Names are checked first: the channel map the other two checks read is keyed by name, so a
-/// duplicate would silently collapse the pair and hide both.
 pub async fn validate(states: &[&dyn AnyState]) -> Result<(), WiringError> {
-    let mut emitters: HashMap<String, BTreeSet<String>> = HashMap::new();
-
-    for state in states {
-        let name = state.emitter_name().await;
-        if emitters.contains_key(&name) {
-            return Err(WiringError::DuplicateName { name });
-        }
-
-        let routes = state
-            .emitter_routes()
-            .await
-            .into_iter()
-            .map(str::to_string)
-            .collect();
-        emitters.insert(name, routes);
-    }
-
-    let mut connected: Vec<String> = emitters.keys().cloned().collect();
-    connected.sort();
-
-    for state in states {
-        let component = state.emitter_name().await;
-        let declared = state.declared_routes().await;
-
-        // Sorted, so a component with more than one problem always reports the same one.
-        let mut channels: Vec<&String> = declared.keys().collect();
-        channels.sort();
-
-        for channel in channels {
-            // Cloned rather than moved: the compiler cannot see that returning ends the loop.
-            let Some(routes) = emitters.get(channel) else {
-                return Err(WiringError::UnknownChannel {
-                    component: component.clone(),
-                    channel: channel.clone(),
-                    connected: connected.clone(),
-                });
-            };
-
-            let handled = &declared[channel];
-            let missing: Vec<String> = routes.difference(handled).cloned().collect();
-
-            if !missing.is_empty() {
-                return Err(WiringError::MissingRoutes {
-                    component: component.clone(),
-                    channel: channel.clone(),
-                    missing,
-                });
-            }
-        }
-    }
-
-    Ok(())
+    // A topology of its own, which is only checked: nothing is wired or started.
+    let topology = Topology::new(states);
+    topology.trigger(Collected { components: states });
+    topology.verdict().map_or(Ok(()), Err)
 }

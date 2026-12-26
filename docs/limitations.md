@@ -52,7 +52,7 @@ Queues are unbounded, so there is no backpressure: a producer faster than its co
 memory rather than slowing down.
 
 This is a wiring library, not a message broker. If you need delivery guarantees, durability, or
-multiple machines, use a broker and let ObjectSpell organise the components around it.
+multiple machines, use a broker and let objectspell organise the components around it.
 
 ## Shutdown waits for silence
 

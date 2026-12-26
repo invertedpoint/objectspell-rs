@@ -11,14 +11,17 @@ Connector::new().connect((X::default(), Y::default())).await?;
 1. **Checks the wiring.** Every receiver must name a connected component and handle all of its
    signals, and no two components may share a name. A problem returns here, before anything is
    linked or started. See [Wiring](wiring.md).
-2. **Collects each component's sender** and the channels it listens to.
-3. **Links senders to emitters** by name.
-4. **Queues `connected`** for every listening component. It goes out before any listener starts,
-   so it is the first signal in every queue.
+2. **Finds the listeners of each component,** by name.
+3. **Queues `connected`** for every listening component. No component can emit yet and no listener
+   has started, so it is the first signal in every queue.
+4. **Links each component to the topology.** From here on, what it emits reaches its listeners.
 5. **Starts a listener** for every component that listens to something. A component with no
    receivers gets none — it has nothing to do and nothing to stop.
 
 `connect()` does not return until the topology shuts down. It is normally the whole program.
+Dropping its future stops nothing: the listeners keep running, and `disconnected` still goes out
+once the topology has been disconnected and is silent. Only a component that listens to nothing is
+dropped with the future, because it has no listener to keep it.
 
 ## The `connected` signal
 
@@ -64,11 +67,11 @@ Shutdown has two signals, and a wait between them:
 1. **`disconnecting`.** `disconnect()` emits it, once: a second call, from anywhere, does
    nothing. It stops nothing. Every component is still connected, keeps handling what is queued
    and what arrives, and hears what the others emit.
-2. **Silence.** `connect()` waits until the topology is silent: no signal is queued anywhere and
-   no handler is running.
-3. **`disconnected`.** `connect()` emits it, and it is the last signal. Nothing else is handled
-   anywhere after it. Every listening component handles it and ends, and `connect()` returns
-   `Ok(())` once every `disconnected` handler has returned.
+2. **Silence.** The topology goes on until it is silent: no signal is queued anywhere and no handler
+   is running.
+3. **`disconnected`.** It goes out as soon as the topology is silent, and it is the last signal.
+   Nothing else is handled anywhere after it. Every listening component handles it and ends, and
+   `connect()` returns `Ok(())` once every `disconnected` handler has returned.
 
 A topology is either active, with a signal queued or a handler running, or silent, waiting for
 something outside it. Work in progress is never cut off: it is finished first.
@@ -92,7 +95,11 @@ disconnected, nobody does.
 - **Signals keep arriving after `disconnecting`.** Handle them and emit as usual.
 - **On `disconnected`, finish what carries work out of the topology:** flush, write trailers, let
   sessions send what is queued. `connect()` waits for these handlers, so this is the place for
-  cleanup that needs `.await`. A release that needs none can stay in `Drop`.
+  cleanup that needs `.await`. A release that needs none can stay in `Drop`. Components hear
+  `disconnected` in no fixed order: if one cleanup has to come before another, do the second after
+  `connect()` has returned. If the first does not have to wait for work in progress, it can move to
+  `disconnecting` instead: `disconnected` goes out only once every `disconnecting` handler has
+  returned.
 - **What a `disconnected` handler emits is not delivered.** Nobody is listening any more, so each
   such emit prints one line on stderr, for example `Y.completed was emitted after disconnected
   and was not delivered`. A timer or task that was not stopped on `disconnecting` is out of
@@ -112,11 +119,11 @@ Across components there is no global order. If `X` signals `Y` and `Z`, both rec
 which finishes first is undefined.
 
 Because ordering is per queue, work already queued is handled before a signal queued after it.
-`connected` is queued before any listener starts, so it comes first everywhere. `disconnected`
-comes last: it is emitted only once the topology is silent, and from then on emits are refused, so
-nothing is queued behind it, and it is handled after everything that came before. The stop flag
-is read *between* signals, never during one, so a handler that is already running always
-finishes.
+`connected` is queued before any component can emit and before any listener starts, so it comes
+first everywhere. `disconnected` comes last: it is emitted only once the topology is silent, and
+from then on emits are refused, so nothing is queued behind it, and it is handled after everything
+that came before. The stop flag is read *between* signals, never during one, so a handler that is
+already running always finishes.
 
 What a handler emits while the topology winds down is handled like any other signal, up to
 `disconnected`. Nothing a handler emits before then is dropped, except what goes to a component
