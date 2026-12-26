@@ -3,7 +3,7 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.3.0 - 2026-12-26
 
 The library's internals are built from events now, the way a program written with it is. Components
 written with the macros need no change. Unless an entry says otherwise, what follows is for code
